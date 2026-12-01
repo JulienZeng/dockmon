@@ -46,7 +46,7 @@ jobs:
           PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           BUILD_TAG="sha-${GITHUB_SHA:0:12}"
-          VERSION="dev-${GITHUB_SHA:0:12}"
+          VERSION="0.0.0.dev0+g${GITHUB_SHA:0:12}"
           TAGS=("$BUILD_TAG")
 
           if [ "$EVENT_NAME" = "release" ]; then
@@ -60,6 +60,8 @@ jobs:
               TAGS+=("${VERSION%.*}" "${VERSION%%.*}" latest)
             fi
           elif [ "$REF_NAME" = "feat/ordered-recovery" ]; then
+            # This feature branch is based on upstream v2.5.0.
+            VERSION="2.5.0+ordered.recovery.g${GITHUB_SHA:0:12}"
             TAGS+=(ordered-recovery)
           elif [ "$REF_NAME" = "main" ]; then
             TAGS+=(main)
