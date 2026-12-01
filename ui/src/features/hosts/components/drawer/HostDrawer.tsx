@@ -77,7 +77,7 @@ export function HostDrawer({
             className="flex items-center gap-2 px-4 py-2 rounded-lg bg-accent hover:bg-accent/90 text-accent-foreground transition-colors text-sm"
           >
             <Maximize2 className="h-4 w-4" />
-            <span>Expand</span>
+            <span>展开</span>
           </button>
         </div>
       )}
@@ -91,7 +91,7 @@ export function HostDrawer({
             className="flex items-center gap-2 px-4 py-2 rounded-lg bg-background hover:bg-muted border border-border transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Edit className="h-4 w-4" />
-            <span>Edit Host</span>
+            <span>编辑主机</span>
           </button>
         </div>
       )}

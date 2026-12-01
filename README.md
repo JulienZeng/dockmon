@@ -18,6 +18,10 @@ A comprehensive Docker container monitoring and management platform with real-ti
   <img src="screenshots/dashboard.png" alt="DockMon Dashboard" width="800">
 </p>
 
+## 简体中文界面
+
+本分支整合了 [YHDSL 的 DockMon 简体中文翻译](https://github.com/yhdsl/dockmon)（来源提交 `7c582701854c16134525a2fc59a1fc081a64fbfa`），涵盖界面、告警通知和中文标签/用户组支持，并补充了本分支新增的顺序启动与恢复页面。当前界面固定为简体中文，尚无中英切换选项。保留原项目的更新源；已有自定义通知模板与历史事件不会被覆盖。
+
 ## Key Features
 
 - **Multi-Host Monitoring** - Monitor containers across unlimited Docker hosts (local and remote)

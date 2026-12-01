@@ -3,6 +3,7 @@ import { ChevronDown, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
+import { containerState } from './recoveryText'
 
 interface DependencyOption {
   name: string
@@ -59,27 +60,27 @@ export function RecoveryDependencySelect({ containerName, selected, options, dis
     }
   }}>
     <Button ref={triggerRef} type="button" variant="outline" disabled={disabled}
-      aria-label={`${containerName} dependencies`} aria-expanded={!!expanded} aria-controls={panelId}
+      aria-label={`${containerName} 依赖容器`} aria-expanded={!!expanded} aria-controls={panelId}
       className="w-full justify-between rounded-lg font-normal"
       onClick={() => { setOpen(!open); setSearch('') }}>
-      <span>{selected.length ? `${selected.length} selected` : 'Select containers…'}</span>
+      <span>{selected.length ? `已选 ${selected.length} 个` : '选择容器…'}</span>
       <ChevronDown className={`h-4 w-4 transition-transform ${expanded ? 'rotate-180' : ''}`} />
     </Button>
-    {selected.length > 0 && <div className="flex flex-wrap gap-1.5" aria-label={`${containerName} selected dependencies`}>
+    {selected.length > 0 && <div className="flex flex-wrap gap-1.5" aria-label={`${containerName} 已选依赖容器`}>
       {selected.map(name => <span key={name} className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-surface-2 px-2 py-1 text-xs text-foreground">
-        <span className="break-all">{name}{!byName.get(name)?.present && <span className="text-amber-400"> · Not present</span>}</span>
-        <button type="button" disabled={disabled} aria-label={`Remove ${name} dependency from ${containerName}`}
+        <span className="break-all">{name}{!byName.get(name)?.present && <span className="text-amber-400"> · 不存在</span>}</span>
+        <button type="button" disabled={disabled} aria-label={`移除 ${containerName} 对 ${name} 的依赖`}
           className="shrink-0 rounded p-0.5 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
           onClick={() => onChange(selected.filter(value => value !== name))}>
           <X className="h-3 w-3" />
         </button>
       </span>)}
     </div>}
-    {expanded && <div ref={panelRef} id={panelId} role="group" aria-label={`Available dependencies for ${containerName}`}
+    {expanded && <div ref={panelRef} id={panelId} role="group" aria-label={`${containerName} 可选依赖容器`}
       className="scroll-mb-24 rounded-lg border border-border bg-surface p-2 shadow-sm">
       <div className="relative">
         <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-        <Input ref={searchRef} aria-label={`Search dependencies for ${containerName}`} placeholder="Search containers…"
+        <Input ref={searchRef} aria-label={`搜索 ${containerName} 的依赖容器`} placeholder="搜索容器…"
           value={search} onChange={event => setSearch(event.target.value)} className="pl-8"
           onKeyDown={event => { if (event.key === 'Enter') event.preventDefault() }} />
       </div>
@@ -92,14 +93,14 @@ export function RecoveryDependencySelect({ containerName, selected, options, dis
               : selected.filter(name => name !== option.name))} />
           <span className="min-w-0 flex-1 break-all text-foreground">{option.name}</span>
           <span className={`shrink-0 text-xs ${option.present ? 'text-muted-foreground' : 'text-amber-400'}`}>
-            {option.present ? option.state : 'Not present'}
+            {option.present ? containerState(option.state ?? 'unknown') : '不存在'}
           </span>
         </label>)}
-        {choices.length === 0 && <p className="px-2 py-3 text-sm text-muted-foreground">No matching containers</p>}
+        {choices.length === 0 && <p className="px-2 py-3 text-sm text-muted-foreground">没有匹配的容器</p>}
       </div>
       <div className="mt-2 flex items-center justify-between border-t border-border pt-2">
-        <Button type="button" variant="ghost" size="sm" disabled={selected.length === 0} onClick={() => onChange([])}>Clear selection</Button>
-        <Button type="button" variant="ghost" size="sm" onClick={() => { setOpen(false); triggerRef.current?.focus() }}>Done</Button>
+        <Button type="button" variant="ghost" size="sm" disabled={selected.length === 0} onClick={() => onChange([])}>清空选择</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => { setOpen(false); triggerRef.current?.focus() }}>完成</Button>
       </div>
     </div>}
   </div>

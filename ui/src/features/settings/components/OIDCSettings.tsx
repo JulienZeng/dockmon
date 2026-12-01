@@ -280,9 +280,9 @@ export function OIDCSettings() {
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-white">OIDC Provider Configuration</h2>
+            <h2 className="text-lg font-semibold text-white">OIDC 提供商配置</h2>
             <p className="mt-1 text-sm text-gray-400">
-              Configure your OpenID Connect provider for single sign-on
+              配置 OpenID Connect 提供商以实现单点登录 (SSO)
             </p>
           </div>
           <div className="flex items-center gap-4">
@@ -294,7 +294,7 @@ export function OIDCSettings() {
                 disabled={!enabled}
               />
               <Label htmlFor="sso-default" className={`text-sm ${enabled ? 'text-gray-300' : 'text-gray-500'}`}>
-                SSO as default login
+                默认使用单点登录
               </Label>
             </div>
             <div className="flex items-center gap-2">
@@ -304,7 +304,7 @@ export function OIDCSettings() {
                 onCheckedChange={setEnabled}
               />
               <Label htmlFor="oidc-enabled" className="text-sm text-gray-300">
-                Enable OIDC
+                启用 OIDC
               </Label>
             </div>
           </div>
@@ -314,7 +314,7 @@ export function OIDCSettings() {
         <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-4 space-y-3">
           <div className="flex items-center gap-2">
             <ShieldCheck className={`h-4 w-4 ${localLoginDisabled ? 'text-amber-400' : 'text-gray-500'}`} />
-            <span className="text-sm font-medium text-gray-200">SSO-only sign-in</span>
+            <span className="text-sm font-medium text-gray-200">仅允许单点登录</span>
           </div>
           <div className="flex items-center gap-2">
             <Switch
@@ -324,31 +324,31 @@ export function OIDCSettings() {
               disabled={localLoginEnvOverride || setLocalLogin.isPending}
             />
             <Label htmlFor="disable-local-login" className="text-sm text-gray-300">
-              Disable local (username/password) login
+              禁用本地登录 (用户名/密码)
             </Label>
           </div>
           <p className="text-xs text-gray-400">
             {localLoginDisabled
-              ? 'Password login is rejected; users must sign in with SSO. API keys are unaffected.'
-              : 'Username/password login is allowed. Turn on to enforce SSO-only sign-in.'}
+              ? '本地登录已被禁止，用户必须使用 SSO 登录。其中 API 密钥不受影响。'
+              : '允许使用用户名和密码登录。启用此选项以强制所有用户仅能使用 SSO 登录。'}
           </p>
           {localLoginEnvOverride && (
             <p className="text-xs text-amber-400">
-              Local login is forced ON by the <span className="font-mono">DOCKMON_FORCE_LOCAL_LOGIN</span> environment
-              variable. Remove it to control this here.
+              由于已设置环境变量 <span className="font-mono">DOCKMON_FORCE_LOCAL_LOGIN</span>，
+              本地登录已被强制启用。如果需要在此页面进行配置，请先移除该环境变量。
             </p>
           )}
           <p className="text-xs text-gray-500">
-            Break-glass: re-enable from the Docker host with
-            <span className="font-mono text-gray-400"> docker exec dockmon python backend/manage_auth.py enable-local-login</span>,
-            or set <span className="font-mono text-gray-400">DOCKMON_FORCE_LOCAL_LOGIN=true</span> and restart.
+            紧急恢复访问: 可在 Docker 主机上执行
+            <span className="font-mono text-gray-400"> docker exec dockmon python backend/manage_auth.py enable-local-login</span>，
+            或者设置 <span className="font-mono text-gray-400">DOCKMON_FORCE_LOCAL_LOGIN=true</span> 环境变量并重启。
           </p>
         </div>
 
         <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-4 space-y-4">
           {/* Callback URL - needed for OIDC provider configuration */}
           <div className="space-y-2">
-            <Label className="text-sm text-gray-300">Callback URL</Label>
+            <Label className="text-sm text-gray-300">回调 URL</Label>
             <div className="flex items-center gap-2">
               <Input
                 readOnly
@@ -374,28 +374,28 @@ export function OIDCSettings() {
               </Button>
             </div>
             <p className="text-xs text-gray-500">
-              Add this URL as an allowed redirect URI in your OIDC provider. This is the exact
-              value DockMon sends when signing in.
+              将 OIDC 提供商中的允许重定向 URI 设置为此 URL。这是 DockMon
+              登录时实际发送的具体内容。
             </p>
             {callbackMismatch && (
               <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 space-y-1">
                 <p className="text-xs text-amber-400">
-                  This differs from the URL in your browser
-                  (<span className="font-mono">{browserCallbackUrl}</span>), so your reverse proxy is
-                  not forwarding the public origin. Register the URL above, or set an override.
+                  此 URL 与浏览器中的 URL 不一致
+                  (<span className="font-mono">{browserCallbackUrl}</span>)，这表示你的反向代理
+                  可能没有正确转发公网信息。请注册上面的 URL，或者设置覆盖值。
                 </p>
               </div>
             )}
             {hasOverride && (
               <p className="text-xs text-gray-500">
-                Set from the override below, not detected from this request.
+                此 URL 来自下方设置的覆盖值，而不是根据当前请求自动检测得到的。
               </p>
             )}
           </div>
 
           <div className="space-y-2">
             <Label htmlFor="redirect-uri-override" className="text-sm text-gray-300">
-              Callback URL override (optional)
+              回调 URL 覆盖值 (可选)
             </Label>
             <Input
               id="redirect-uri-override"
@@ -405,16 +405,15 @@ export function OIDCSettings() {
               className="font-mono text-sm"
             />
             <p className="text-xs text-gray-500">
-              Leave empty to detect the callback URL from the request. Set it when a reverse proxy
-              does not forward the public host, scheme, or port &mdash; for example when DockMon is
-              served on a non-standard port and the detected URL is missing it.
+              留空则根据请求自动检测回调 URL。当反向代理无法正确转发公网主机名、协议或端口时，请设置此值，
+              例如 DockMon 使用非标准端口提供服务，而自动检测到的 URL 中缺少此端口。
             </p>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="provider-url" className="text-sm text-gray-300">
-                Provider URL
+                提供商 URL
               </Label>
               <div className="relative">
                 <Globe className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
@@ -427,13 +426,13 @@ export function OIDCSettings() {
                 />
               </div>
               <p className="text-xs text-gray-500">
-                Base URL of your OIDC provider (Keycloak, Azure AD, Okta, etc.)
+                OIDC 提供商的基础 URL (例如 Keycloak、Azure AD、Okta 等)
               </p>
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="client-id" className="text-sm text-gray-300">
-                Client ID
+                客户端 ID
               </Label>
               <div className="relative">
                 <Key className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
@@ -449,25 +448,25 @@ export function OIDCSettings() {
 
             <div className="space-y-2">
               <Label htmlFor="client-secret" className="text-sm text-gray-300">
-                Client Secret
+                客户端密钥
               </Label>
               <Input
                 id="client-secret"
                 type="password"
-                placeholder={config?.client_secret_configured ? '********' : 'Enter client secret'}
+                placeholder={config?.client_secret_configured ? '********' : '请输入客户端密钥'}
                 value={clientSecret}
                 onChange={(e) => setClientSecret(e.target.value)}
               />
               {config?.client_secret_configured && (
                 <p className="text-xs text-gray-500">
-                  Leave blank to keep existing secret
+                  留空以使用之前的密钥
                 </p>
               )}
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="scopes" className="text-sm text-gray-300">
-                Scopes
+                作用域
               </Label>
               <Input
                 id="scopes"
@@ -476,13 +475,13 @@ export function OIDCSettings() {
                 onChange={(e) => setScopes(e.target.value)}
               />
               <p className="text-xs text-gray-500">
-                Permissions requested from the provider. Add <code className="text-gray-400">groups</code> if your provider requires it to include group data in the token.
+                向提供商请求的认证权限。如果提供方需要在令牌中包含用户组数据，请额外在此添加 <code className="text-gray-400">groups</code>。
               </p>
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="claim-for-groups" className="text-sm text-gray-300">
-                Groups Claim
+                用户组声明
               </Label>
               <Input
                 id="claim-for-groups"
@@ -492,37 +491,37 @@ export function OIDCSettings() {
                 className="max-w-xs"
               />
               <p className="text-xs text-gray-500">
-                The key in the ID token where group membership is found. Varies by provider (e.g. <code className="text-gray-400">groups</code>, <code className="text-gray-400">roles</code>).
+                ID 令牌中用于标识用户组成员关系的字段。不同的提供商可能不同 (例如 <code className="text-gray-400">groups</code> 或 <code className="text-gray-400">roles</code>)。
               </p>
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="default-group" className="text-sm text-gray-300">
-                Default Group
+                默认群组
               </Label>
               <Select value={defaultGroupId} onValueChange={setDefaultGroupId}>
                 <SelectTrigger className="max-w-xs">
-                  <SelectValue placeholder="Select a default group">
+                  <SelectValue placeholder="请选择一个默认群组">
                     {defaultGroupId === NO_DEFAULT_GROUP
-                      ? 'No default (deny access)'
+                      ? '没有默认群组 (拒绝访问)'
                       : (() => {
                           const g = groups.find((gr) => gr.id.toString() === defaultGroupId)
-                          return g ? `${g.name}${g.is_system ? ' (System)' : ''}` : defaultGroupId
+                          return g ? `${g.name}${g.is_system ? ' (系统群组)' : ''}` : defaultGroupId
                         })()}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__none__">No default (deny access)</SelectItem>
+                  <SelectItem value="__none__">没有默认群组 (拒绝访问)</SelectItem>
                   {groups.map((group) => (
                     <SelectItem key={group.id} value={group.id.toString()}>
                       {group.name}
-                      {group.is_system && ' (System)'}
+                      {group.is_system && ' (系统群组)'}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               <p className="text-xs text-gray-500">
-                Group to assign when no OIDC groups match
+                当没有匹配到任何 OIDC 用户组时默认分配的用户群组
               </p>
             </div>
           </div>
@@ -535,10 +534,10 @@ export function OIDCSettings() {
         <div>
           <h2 className="text-lg font-semibold text-white flex items-center gap-2">
             <ShieldCheck className="h-5 w-5" />
-            User Approval
+            用户批准
           </h2>
           <p className="mt-1 text-sm text-gray-400">
-            Control whether new OIDC users require administrator approval before accessing DockMon
+            控制新添加的 OIDC 用户在能够访问 DockMon 之前是否需要管理员批准
           </p>
         </div>
 
@@ -546,10 +545,10 @@ export function OIDCSettings() {
           <div className="flex items-center justify-between">
             <div className="space-y-1">
               <Label htmlFor="require-approval" className="text-sm text-gray-300">
-                Require admin approval for new users
+                新用户需要管理员批准
               </Label>
               <p className="text-xs text-gray-500">
-                When enabled, new OIDC users must be approved by an administrator before they can access DockMon.
+                启用后，新添加的 OIDC 用户在访问 DockMon 之前必须由管理员批准。
               </p>
             </div>
             <Switch
@@ -564,10 +563,10 @@ export function OIDCSettings() {
               <div className="space-y-1">
                 <Label className="text-sm text-gray-300 flex items-center gap-2">
                   <Bell className="h-4 w-4" />
-                  Notification channels for approval requests
+                  请求批准的通知频道
                 </Label>
                 <p className="text-xs text-gray-500">
-                  Select channels to notify when a new user is pending approval
+                  当有新的用户等待管理员批准时，待发送通知的频道
                 </p>
               </div>
               {channels.length > 0 ? (
@@ -594,7 +593,7 @@ export function OIDCSettings() {
                 </div>
               ) : (
                 <p className="text-sm text-gray-500">
-                  No notification channels configured. Add channels in the Notification settings.
+                  尚未配置任何通知频道。请前往通知设置页面添加一个。
                 </p>
               )}
             </div>
@@ -609,7 +608,7 @@ export function OIDCSettings() {
           disabled={!hasChanges || updateConfig.isPending}
         >
           <Save className="mr-2 h-4 w-4" />
-          {updateConfig.isPending ? 'Saving...' : 'Save Configuration'}
+          {updateConfig.isPending ? '保存中...' : '保存配置'}
         </Button>
         <Button
           variant="outline"
@@ -617,7 +616,7 @@ export function OIDCSettings() {
           disabled={!providerUrl || discoverOIDC.isPending}
         >
           <ExternalLink className="mr-2 h-4 w-4" />
-          {discoverOIDC.isPending ? 'Testing...' : 'Test Connection'}
+          {discoverOIDC.isPending ? '测试中...' : '测试连接'}
         </Button>
       </div>
 
@@ -652,9 +651,9 @@ export function OIDCSettings() {
               </p>
               {discoveryResult.success && (
                 <div className="text-sm text-gray-400 space-y-1">
-                  <p><span className="text-gray-500">Issuer:</span> {discoveryResult.issuer}</p>
-                  <p><span className="text-gray-500">Authorization:</span> {discoveryResult.authorization_endpoint}</p>
-                  <p><span className="text-gray-500">Token:</span> {discoveryResult.token_endpoint}</p>
+                  <p><span className="text-gray-500">颁发者:</span> {discoveryResult.issuer}</p>
+                  <p><span className="text-gray-500">授权端点:</span> {discoveryResult.authorization_endpoint}</p>
+                  <p><span className="text-gray-500">令牌端点:</span> {discoveryResult.token_endpoint}</p>
                   {discoveryResult.scopes_supported && (
                     <p><span className="text-gray-500">Scopes:</span> {discoveryResult.scopes_supported.slice(0, 10).join(', ')}</p>
                   )}
@@ -666,7 +665,7 @@ export function OIDCSettings() {
                           ? 'text-red-400'
                           : 'text-yellow-400'
                     }`}>
-                      <span className="text-gray-500">Credentials:</span> {discoveryResult.client_validation_message}
+                      <span className="text-gray-500">凭证:</span> {discoveryResult.client_validation_message}
                     </p>
                   )}
                 </div>
@@ -681,14 +680,14 @@ export function OIDCSettings() {
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-white">OIDC Group to DockMon Group Mappings</h2>
+            <h2 className="text-lg font-semibold text-white">映射 OIDC 用户组到 DockMon 群组</h2>
             <p className="mt-1 text-sm text-gray-400">
-              Map OIDC groups to DockMon groups. Higher priority mappings take precedence.
+              将 OIDC 用户组映射到 DockMon 群组。优先级较高的映射将先生效。
             </p>
           </div>
           <Button onClick={() => setShowCreateMapping(true)}>
             <Plus className="mr-2 h-4 w-4" />
-            Add Mapping
+            添加映射
           </Button>
         </div>
 
@@ -697,10 +696,10 @@ export function OIDCSettings() {
             <table className="w-full">
               <thead>
                 <tr className="border-b border-gray-800 bg-gray-800/50">
-                  <th className="px-4 py-3 text-left text-sm font-medium text-gray-400">OIDC Group</th>
-                  <th className="px-4 py-3 text-left text-sm font-medium text-gray-400">DockMon Group</th>
-                  <th className="px-4 py-3 text-left text-sm font-medium text-gray-400">Priority</th>
-                  <th className="px-4 py-3 text-right text-sm font-medium text-gray-400">Actions</th>
+                  <th className="px-4 py-3 text-left text-sm font-medium text-gray-400">OIDC 用户组</th>
+                  <th className="px-4 py-3 text-left text-sm font-medium text-gray-400">DockMon 群组</th>
+                  <th className="px-4 py-3 text-left text-sm font-medium text-gray-400">优先级</th>
+                  <th className="px-4 py-3 text-right text-sm font-medium text-gray-400">映射操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -714,7 +713,7 @@ export function OIDCSettings() {
                     <td className="px-4 py-3">
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-900/50 px-2.5 py-0.5 text-xs font-medium text-blue-300">
                         <Users className="h-3 w-3" />
-                        {mapping.group_name}
+                        {{'Administrators': "管理群组", 'Operators': "操作群组", 'Read Only': "访客群组"}[mapping.group_name] ?? mapping.group_name}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-300">{mapping.priority}</td>
@@ -746,8 +745,8 @@ export function OIDCSettings() {
           ) : (
             <div className="px-4 py-8 text-center text-gray-500">
               <Users className="mx-auto h-8 w-8 text-gray-600 mb-2" />
-              <p>No group mappings configured</p>
-              <p className="text-sm">Users without matching groups will use the default group</p>
+              <p>暂未配置任何映射</p>
+              <p className="text-sm">没有被匹配的用户将被分配至默认群组</p>
             </div>
           )}
         </div>
@@ -756,13 +755,13 @@ export function OIDCSettings() {
         <div className="flex items-start gap-3 rounded-lg border border-yellow-800/50 bg-yellow-900/20 p-4">
           <AlertTriangle className="h-5 w-5 text-yellow-400 mt-0.5" />
           <div className="text-sm">
-            <p className="font-medium text-yellow-300">Default Group</p>
+            <p className="font-medium text-yellow-300">默认群组</p>
             <p className="text-yellow-200/70">
-              Users whose OIDC groups don&apos;t match any mapping will be assigned to{' '}
+              未匹配的 OIDC 用户组中的用户将被分配到{' '}
               {config?.default_group_name ? (
-                <strong>{config.default_group_name}</strong>
+                <strong>{{'Administrators': "管理群组", 'Operators': "操作群组", 'Read Only': "访客群组"}[config.default_group_name] ?? config.default_group_name}</strong>
               ) : (
-                <span>no group (access denied)</span>
+                <span>空群组 (拒绝访问)</span>
               )}
               .
             </p>
@@ -800,14 +799,14 @@ export function OIDCSettings() {
       <Dialog open={!!deletingMapping} onOpenChange={() => setDeletingMapping(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Delete Group Mapping</DialogTitle>
+            <DialogTitle>删除映射</DialogTitle>
             <DialogDescription>
-              Are you sure you want to delete the mapping for <code className="rounded bg-gray-800 px-2 py-1">{deletingMapping?.oidc_value}</code>?
+              确定要删除用户组 <code className="rounded bg-gray-800 px-2 py-1">{deletingMapping?.oidc_value}</code> 的映射吗?
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeletingMapping(null)}>
-              Cancel
+              取消
             </Button>
             <Button
               variant="destructive"
@@ -818,7 +817,7 @@ export function OIDCSettings() {
               }}
               disabled={deleteMapping.isPending}
             >
-              {deleteMapping.isPending ? 'Deleting...' : 'Delete'}
+              {deleteMapping.isPending ? '删除中...' : '删除'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -828,9 +827,9 @@ export function OIDCSettings() {
       <Dialog open={showApprovalConfirm} onOpenChange={() => setShowApprovalConfirm(false)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Pending Users</DialogTitle>
+            <DialogTitle>待批准的用户</DialogTitle>
             <DialogDescription>
-              There {pendingCount === 1 ? 'is' : 'are'} {pendingCount} user{pendingCount !== 1 ? 's' : ''} pending approval. Would you like to approve them now?
+              当前有 {pendingCount} 个用户正在等待批准。是否立即批准他们?
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -839,13 +838,13 @@ export function OIDCSettings() {
               onClick={handleApprovalConfirmKeepPending}
               disabled={approveAllUsers.isPending || updateConfig.isPending}
             >
-              No, keep pending
+              否，继续等待
             </Button>
             <Button
               onClick={handleApprovalConfirmApproveAll}
               disabled={approveAllUsers.isPending || updateConfig.isPending}
             >
-              {approveAllUsers.isPending ? 'Approving...' : 'Yes, approve all'}
+              {approveAllUsers.isPending ? '批准中...' : '是，批准全部'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -855,20 +854,20 @@ export function OIDCSettings() {
       <Dialog open={showDisableLocalConfirm} onOpenChange={() => setShowDisableLocalConfirm(false)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Disable local login?</DialogTitle>
+            <DialogTitle>禁用本地登录?</DialogTitle>
             <DialogDescription>
-              Users will only be able to sign in with SSO. Username/password login will be rejected.
-              Already signed-in local users are not logged out — existing sessions remain until they
-              expire or the container restarts. API keys are unaffected. If SSO breaks, recover from
-              the Docker host with the manage_auth CLI or the DOCKMON_FORCE_LOCAL_LOGIN env override.
+              用户将只能使用 SSO 登录，用户名/密码登录将会被拒绝。
+              已经登录的本地用户不会被强制登出，现有的会话将继续保持，直到会话过期或者容器重启。
+              其中 API 密钥不受影响。
+              如果 SSO 出现故障，可在 Docker 主机上使用 manage_auth 命令行工具紧急恢复访问，或者通过设置 DOCKMON_FORCE_LOCAL_LOGIN 环境变量恢复本地登录。
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowDisableLocalConfirm(false)}>
-              Cancel
+              取消
             </Button>
             <Button onClick={confirmDisableLocalLogin} disabled={setLocalLogin.isPending}>
-              Disable local login
+              禁用本地登录
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -908,11 +907,11 @@ function GroupMappingModal({ isOpen, onClose, mapping, groups, onSubmit, isSubmi
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!oidcValue.trim()) {
-      toast.error('OIDC group name is required')
+      toast.error('OIDC 用户组名为必填项')
       return
     }
     if (!groupId) {
-      toast.error('Please select a DockMon group')
+      toast.error('请选择一个 DockMon 群组')
       return
     }
     await onSubmit({
@@ -927,15 +926,15 @@ function GroupMappingModal({ isOpen, onClose, mapping, groups, onSubmit, isSubmi
       <DialogContent>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>{mapping ? 'Edit Group Mapping' : 'Create Group Mapping'}</DialogTitle>
+            <DialogTitle>{mapping ? '编辑映射' : '创建映射'}</DialogTitle>
             <DialogDescription>
-              Map an OIDC group to a DockMon group. Users with this OIDC group will be assigned to the specified DockMon group.
+              将 OIDC 用户组映射到 DockMon 群组。隶属于该 OIDC 用户组的用户将被分配到指定的 DockMon 群组。
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label htmlFor="oidc-value">OIDC Group Name</Label>
+              <Label htmlFor="oidc-value">OIDC 用户组名</Label>
               <Input
                 id="oidc-value"
                 placeholder="dockmon-admins"
@@ -944,18 +943,18 @@ function GroupMappingModal({ isOpen, onClose, mapping, groups, onSubmit, isSubmi
                 required
               />
               <p className="text-xs text-gray-500">
-                The exact group name as it appears in your OIDC provider
+                应与 OIDC 提供商中显示的用户组名完全一致
               </p>
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="dockmon-group">DockMon Group</Label>
+              <Label htmlFor="dockmon-group">DockMon 群组</Label>
               <Select value={groupId} onValueChange={setGroupId}>
                 <SelectTrigger>
-                  <SelectValue placeholder="Select a group">
+                  <SelectValue placeholder="请选择一个群组">
                     {(() => {
                       const g = groups.find((gr) => gr.id.toString() === groupId)
-                      return g ? `${g.name}${g.is_system ? ' (System)' : ''}` : groupId
+                      return g ? `${g.name}${g.is_system ? ' (系统群组)' : ''}` : groupId
                     })()}
                   </SelectValue>
                 </SelectTrigger>
@@ -965,7 +964,7 @@ function GroupMappingModal({ isOpen, onClose, mapping, groups, onSubmit, isSubmi
                       <span className="flex items-center gap-2">
                         <Users className="h-3 w-3 text-blue-400" />
                         {group.name}
-                        {group.is_system && ' (System)'}
+                        {group.is_system && ' (系统群组)'}
                       </span>
                     </SelectItem>
                   ))}
@@ -974,7 +973,7 @@ function GroupMappingModal({ isOpen, onClose, mapping, groups, onSubmit, isSubmi
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="priority">Priority</Label>
+              <Label htmlFor="priority">优先级</Label>
               <Input
                 id="priority"
                 type="number"
@@ -984,17 +983,17 @@ function GroupMappingModal({ isOpen, onClose, mapping, groups, onSubmit, isSubmi
                 onChange={(e) => setPriority(parseInt(e.target.value) || 0)}
               />
               <p className="text-xs text-gray-500">
-                Higher priority mappings take precedence when a user has multiple matching OIDC groups
+                当匹配到多个 OIDC 用户组时，优先级较高的映射将先生效
               </p>
             </div>
           </div>
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
-              Cancel
+              取消
             </Button>
             <Button type="submit" disabled={!oidcValue || !groupId || isSubmitting}>
-              {isSubmitting ? 'Saving...' : mapping ? 'Save Changes' : 'Create Mapping'}
+              {isSubmitting ? '保存中...' : mapping ? '保存更改' : '创建映射'}
             </Button>
           </DialogFooter>
         </form>

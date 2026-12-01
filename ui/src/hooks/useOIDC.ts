@@ -62,12 +62,12 @@ export function useUpdateOIDCConfig() {
     onSuccess: (data) => {
       queryClient.setQueryData(QUERY_KEYS.config, data)
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.status })
-      toast.success('Configuration saved', {
-        description: 'OIDC settings have been updated.',
+      toast.success('配置已保存', {
+        description: 'OIDC 设置已更新。',
       })
     },
     onError: (error: Error) => {
-      toast.error('Failed to save', {
+      toast.error('保存时失败', {
         description: error.message,
       })
     },
@@ -86,14 +86,14 @@ export function useSetLocalLogin() {
     },
     onSuccess: (_data, disabled) => {
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.status })
-      toast.success(disabled ? 'Local login disabled' : 'Local login enabled', {
+      toast.success(disabled ? '本地登录已禁用' : '本地登录已启用', {
         description: disabled
-          ? 'Only SSO can be used to sign in. Existing sessions remain active.'
-          : 'Username/password login is allowed again.',
+          ? '仅允许使用 SSO 登录，现有的会话将继续保持有效。'
+          : '用户名/密码登录已被重新启用。',
       })
     },
     onError: (error: Error) => {
-      toast.error('Could not change local login', { description: error.message })
+      toast.error('更新本地登录配置时失败', { description: error.message })
     },
   })
 }
@@ -104,7 +104,7 @@ export function useDiscoverOIDC() {
       return apiClient.post<OIDCDiscoveryResponse>('/v2/oidc/discover', data)
     },
     onError: (error: Error) => {
-      toast.error('Discovery failed', {
+      toast.error('发现时失败', {
         description: error.message,
       })
     },
@@ -131,12 +131,12 @@ export function useCreateOIDCGroupMapping() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.groupMappings })
-      toast.success('Mapping created', {
-        description: 'OIDC group mapping has been created.',
+      toast.success('已创建映射', {
+        description: 'OIDC 用户群组映射已创建。',
       })
     },
     onError: (error: Error) => {
-      toast.error('Failed to create mapping', {
+      toast.error('创建用户群组映射时失败', {
         description: error.message,
       })
     },
@@ -152,12 +152,12 @@ export function useUpdateOIDCGroupMapping() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.groupMappings })
-      toast.success('Mapping updated', {
-        description: 'OIDC group mapping has been updated.',
+      toast.success('已更新映射', {
+        description: 'OIDC 用户群组映射已更新。',
       })
     },
     onError: (error: Error) => {
-      toast.error('Failed to update mapping', {
+      toast.error('更新用户群组映射时失败', {
         description: error.message,
       })
     },
@@ -173,12 +173,12 @@ export function useDeleteOIDCGroupMapping() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.groupMappings })
-      toast.success('Mapping deleted', {
-        description: 'OIDC group mapping has been deleted.',
+      toast.success('已删除映射', {
+        description: 'OIDC 用户群组映射已删除。',
       })
     },
     onError: (error: Error) => {
-      toast.error('Failed to delete mapping', {
+      toast.error('删除用户群组映射时失败', {
         description: error.message,
       })
     },
