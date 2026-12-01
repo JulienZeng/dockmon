@@ -1,25 +1,94 @@
-name: Build and Push to Docker Hub
+name: Build and Push DockMon to Docker Hub
 
 on:
+  push:
+    branches: [main, feat/ordered-recovery]
   release:
     types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: dockmon-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
+  prepare:
+    if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'agent-')
+    runs-on: ubuntu-latest
+    outputs:
+      build_tag: ${{ steps.version.outputs.build_tag }}
+      version: ${{ steps.version.outputs.version }}
+      tags: ${{ steps.version.outputs.tags }}
+    steps:
+      - name: Check Docker Hub credentials
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          missing=0
+          for secret_name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN; do
+            if [ -z "${!secret_name}" ]; then
+              echo "::error::Configure repository Actions secret ${secret_name} before publishing."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Choose image version and tags
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          BUILD_TAG="sha-${GITHUB_SHA:0:12}"
+          VERSION="dev-${GITHUB_SHA:0:12}"
+          TAGS=("$BUILD_TAG")
+
+          if [ "$EVENT_NAME" = "release" ]; then
+            VERSION="${RELEASE_TAG#v}"
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Release tags must use vMAJOR.MINOR.PATCH or a prerelease suffix."
+              exit 1
+            fi
+            TAGS+=("$VERSION")
+            if [ "$PRERELEASE" != "true" ] && [[ "$VERSION" != *-* ]]; then
+              TAGS+=("${VERSION%.*}" "${VERSION%%.*}" latest)
+            fi
+          elif [ "$REF_NAME" = "feat/ordered-recovery" ]; then
+            TAGS+=(ordered-recovery)
+          elif [ "$REF_NAME" = "main" ]; then
+            TAGS+=(main)
+          else
+            BRANCH_TAG=$(printf '%s' "$REF_NAME" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_.-]/-/g' | cut -c1-100)
+            TAGS+=("branch-$BRANCH_TAG")
+          fi
+
+          {
+            echo "build_tag=$BUILD_TAG"
+            echo "version=$VERSION"
+            echo 'tags<<TAGS_EOF'
+            printf '%s\n' "${TAGS[@]}"
+            echo 'TAGS_EOF'
+          } >> "$GITHUB_OUTPUT"
+
   build:
-    # Skip agent releases - they're handled by agent-publish.yml
-    if: ${{ !startsWith(github.event.release.tag_name, 'agent-') }}
+    needs: prepare
     strategy:
+      fail-fast: false
       matrix:
         include:
           - platform: linux/amd64
+            arch: amd64
             runner: ubuntu-latest
           - platform: linux/arm64
+            arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: read
-      packages: write
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -33,130 +102,53 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ secrets.GHCR_USERNAME }}
-          password: ${{ secrets.GHCR_TOKEN }}
-
-      - name: Extract platform suffix
-        id: platform
-        run: |
-          PLATFORM="${{ matrix.platform }}"
-          SUFFIX="${PLATFORM#linux/}"
-          echo "suffix=$SUFFIX" >> $GITHUB_OUTPUT
-
-      - name: Extract clean version
-        id: version
-        env:
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          VERSION="${REF_NAME#v}"
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-
-      - name: Extract metadata (tags, labels)
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/dockmon
-            ghcr.io/${{ secrets.GHCR_USERNAME }}/dockmon
-          tags: |
-            type=semver,pattern={{version}},suffix=-${{ steps.platform.outputs.suffix }}
-          labels: |
-            org.opencontainers.image.version=${{ steps.version.outputs.version }}
-
-      - name: Build and push Docker image
+      - name: Build and push DockMon image
         uses: docker/build-push-action@v5
         with:
           context: .
           file: ./docker/Dockerfile
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/dockmon:${{ needs.prepare.outputs.build_tag }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
           platforms: ${{ matrix.platform }}
           build-args: |
-            APP_VERSION=${{ github.ref_name }}
-          cache-from: type=gha,scope=${{ matrix.platform }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
+            APP_VERSION=${{ needs.prepare.outputs.version }}
+          cache-from: type=gha,scope=dockmon-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=dockmon-${{ matrix.arch }}
 
   manifest:
-    needs: build
+    needs: [prepare, build]
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-
     steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ secrets.GHCR_USERNAME }}
-          password: ${{ secrets.GHCR_TOKEN }}
-
-      - name: Create and push multi-arch manifest
+      - name: Publish multi-architecture tags
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          BUILD_TAG: ${{ needs.prepare.outputs.build_tag }}
+          PUBLISH_TAGS: ${{ needs.prepare.outputs.tags }}
         run: |
-          VERSION="${{ github.ref_name }}"
-          VERSION="${VERSION#v}"  # Remove 'v' prefix
-          MAJOR=$(echo $VERSION | cut -d. -f1)
-          MINOR=$(echo $VERSION | cut -d. -f1-2)
-
-          # Check if prerelease
-          IS_PRERELEASE="${{ github.event.release.prerelease }}"
-
-          # Docker Hub manifests
-          DH_REPO="${{ secrets.DOCKERHUB_USERNAME }}/dockmon"
-
-          # Create version manifest
-          docker buildx imagetools create -t $DH_REPO:$VERSION \
-            $DH_REPO:$VERSION-amd64 \
-            $DH_REPO:$VERSION-arm64
-
-          # Create major.minor manifest
-          docker buildx imagetools create -t $DH_REPO:$MINOR \
-            $DH_REPO:$VERSION-amd64 \
-            $DH_REPO:$VERSION-arm64
-
-          # Create major manifest
-          docker buildx imagetools create -t $DH_REPO:$MAJOR \
-            $DH_REPO:$VERSION-amd64 \
-            $DH_REPO:$VERSION-arm64
-
-          # Create latest manifest (only for non-prerelease)
-          if [ "$IS_PRERELEASE" != "true" ]; then
-            docker buildx imagetools create -t $DH_REPO:latest \
-              $DH_REPO:$VERSION-amd64 \
-              $DH_REPO:$VERSION-arm64
-          fi
-
-          # GHCR manifests
-          GHCR_REPO="ghcr.io/${{ secrets.GHCR_USERNAME }}/dockmon"
-
-          docker buildx imagetools create -t $GHCR_REPO:$VERSION \
-            $GHCR_REPO:$VERSION-amd64 \
-            $GHCR_REPO:$VERSION-arm64
-
-          docker buildx imagetools create -t $GHCR_REPO:$MINOR \
-            $GHCR_REPO:$VERSION-amd64 \
-            $GHCR_REPO:$VERSION-arm64
-
-          docker buildx imagetools create -t $GHCR_REPO:$MAJOR \
-            $GHCR_REPO:$VERSION-amd64 \
-            $GHCR_REPO:$VERSION-arm64
-
-          if [ "$IS_PRERELEASE" != "true" ]; then
-            docker buildx imagetools create -t $GHCR_REPO:latest \
-              $GHCR_REPO:$VERSION-amd64 \
-              $GHCR_REPO:$VERSION-arm64
-          fi
+          IMAGE="${DOCKERHUB_USERNAME}/dockmon"
+          tag_args=()
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              tag_args+=(--tag "${IMAGE}:${tag}")
+            fi
+          done <<< "$PUBLISH_TAGS"
+          docker buildx imagetools create "${tag_args[@]}" \
+            "${IMAGE}:${BUILD_TAG}-amd64" \
+            "${IMAGE}:${BUILD_TAG}-arm64"
+          docker buildx imagetools inspect "${IMAGE}:${BUILD_TAG}"
 
       - name: Checkout code
         uses: actions/checkout@v4
