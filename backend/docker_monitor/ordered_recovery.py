@@ -16,19 +16,51 @@ from pathlib import Path
 import sqlite3
 import time
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 logger = logging.getLogger(__name__)
 PREFIX = "dockmon.recovery."
 
 
 class Rule(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     name: str = Field(min_length=1, max_length=255)
     order: int = Field(500, ge=0, le=100000)
     after: list[str] = Field(default_factory=list, max_length=100)
     timeout: float = Field(120, ge=1, le=3600)
     settle: float = Field(3, ge=0, le=300)
+
+    @model_validator(mode="after")
+    def validate_dependencies(self):
+        if self.name != self.name.strip() or not self.name.strip():
+            raise ValueError("Container names must be nonempty and have no surrounding whitespace")
+        if any(not name.strip() or name != name.strip() for name in self.after):
+            raise ValueError("Dependency names must be nonempty and have no surrounding whitespace")
+        if self.name in self.after:
+            raise ValueError(f"{self.name} cannot depend on itself")
+        if len(set(self.after)) != len(self.after):
+            raise ValueError(f"{self.name} has duplicate dependencies")
+        if self.settle > self.timeout:
+            raise ValueError(f"{self.name}: ready timeout must be at least the minimum uptime")
+        return self
+
+
+class RecoverySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(0, ge=0, strict=True)
+    default_order: int | None = Field(None, ge=0, le=100000, strict=True)
+    rules: list[Rule] = Field(default_factory=list, max_length=1000)
+
+    @model_validator(mode="after")
+    def unique_rules(self):
+        names = [rule.name for rule in self.rules]
+        if len(set(names)) != len(names):
+            raise ValueError("Each container can have only one saved rule")
+        return self
+
+
+class RecoveryConflict(Exception):
+    pass
 
 
 class RecoveryConfig(BaseModel):
@@ -132,6 +164,8 @@ class OrderedRecovery:
         self.config, self.store, self.adapter = config, store, adapter
         self.clock = clock
         self.data = store.load()
+        self.settings = RecoverySettings.model_validate(self.data.get("settings", {}))
+        self.current: dict[str, ContainerView] = {}
         self.new_boot = self.data["boot"] != boot_id
         if self.new_boot:
             self.data["boot"] = boot_id
@@ -154,9 +188,11 @@ class OrderedRecovery:
         self.data["active"] = self.active
         self.store.save(self.data)
 
-    def rule(self, c):
+    def inherited_rule(self, c, settings=None):
+        settings = settings if settings is not None else self.settings
         rule = next((r for r in self.config.rules if r.name == c.name), None)
-        rule = rule or Rule(name=c.name, order=self.config.default_order)
+        default_order = settings.default_order if settings.default_order is not None else self.config.default_order
+        rule = rule or Rule(name=c.name, order=default_order)
         values = rule.model_dump()
         for key in ("order", "timeout", "settle"):
             if PREFIX + key in c.labels:
@@ -164,6 +200,88 @@ class OrderedRecovery:
         if PREFIX + "after" in c.labels:
             values["after"] = [x.strip() for x in c.labels[PREFIX + "after"].split(",") if x.strip()]
         return Rule.model_validate(values)
+
+    def rule(self, c, settings=None):
+        settings = settings if settings is not None else self.settings
+        override = next((r for r in settings.rules if r.name == c.name), None)
+        return override if override is not None else self.inherited_rule(c, settings)
+
+    def configuration(self):
+        containers = {c.name: c for c in self.current.values()}
+        names = set(containers) | {r.name for r in self.config.rules} | {r.name for r in self.settings.rules}
+        overrides = {r.name for r in self.settings.rules}
+        entries = []
+        for name in names:
+            c = containers.get(name, ContainerView("", name, "missing"))
+            source = "Default"
+            if any(r.name == name for r in self.config.rules):
+                source = "Config file"
+            if any(PREFIX + key in c.labels for key in ("order", "after", "timeout", "settle")):
+                source = "Container labels"
+            inherited, effective, error = None, None, ""
+            try:
+                inherited = self.inherited_rule(c).model_dump()
+            except ValueError:
+                error = "Invalid inherited rule; save a valid rule here or fix the container labels."
+            try:
+                effective = self.rule(c).model_dump()
+            except ValueError:
+                pass
+            entries.append({"name": name, "rule": effective, "inherited_rule": inherited,
+                            "source": "DockMon" if name in overrides else source,
+                            "inherited_source": source, "present": name in containers,
+                            "uses_default_order": PREFIX + "order" not in c.labels and not any(r.name == name for r in self.config.rules),
+                            "editable": not self.excluded(c) and c.policy == "no", "error": error})
+        entries.sort(key=lambda e: (e["rule"]["order"] if e["rule"] else self.config.default_order, e["name"]))
+        return {**self.settings.model_dump(), "file_default_order": self.config.default_order, "entries": entries}
+
+    async def update_settings(self, settings):
+        async with self._lock:
+            if settings.revision != self.settings.revision:
+                raise RecoveryConflict("Recovery rules changed in another session. Reload the rules before saving.")
+            marker = Path(self.config.shutdown_marker)
+            if self.frozen or (marker.exists() and marker.read_text().strip() == self.boot_id):
+                raise RecoveryConflict("Recovery is frozen for host shutdown. Save after the host is available.")
+            if self.active:
+                raise RecoveryConflict("A container is starting. Wait for its readiness check before saving.")
+            current = {c.id: c for c in await self.adapter.snapshot()}
+            containers = {c.name: c for c in current.values()}
+            known = set(containers) | {r.name for r in self.config.rules} | {r.name for r in self.settings.rules}
+            for rule in settings.rules:
+                if rule.name not in known:
+                    raise ValueError(f"Container {rule.name} is no longer available. Reload the rules.")
+                unknown = set(rule.after) - known
+                if unknown:
+                    raise ValueError(f"{rule.name}: unknown dependencies: {', '.join(sorted(unknown))}")
+
+            effective = {}
+            for name in known:
+                c = containers.get(name, ContainerView("", name, "missing"))
+                effective[name] = self.rule(c, settings)
+            # Validate the effective graph, including inherited rules and label overrides.
+            # Iterative traversal avoids recursion limits on larger hosts.
+            completed = set()
+            for root in effective:
+                stack, visiting = [(root, False)], set()
+                while stack:
+                    name, leaving = stack.pop()
+                    if leaving:
+                        visiting.remove(name)
+                        completed.add(name)
+                    elif name not in completed and name in effective:
+                        if name in visiting:
+                            raise ValueError(f"Circular dependency involving {name}")
+                        visiting.add(name)
+                        stack.append((name, True))
+                        stack.extend((dep, False) for dep in effective[name].after)
+
+            saved = settings.model_copy(update={"revision": self.settings.revision + 1})
+            data = {**self.data, "settings": saved.model_dump()}
+            self.store.save(data)
+            self.data, self.settings = data, saved
+            self.current = current
+            observed = {cid: c for cid, c in current.items() if cid in data["containers"]}
+            self._render(observed, {cid: effective[c.name] for cid, c in observed.items()}, {}, self.clock())
 
     def excluded(self, c):
         return (c.name in self.config.exclude or c.name.startswith("dockmon-")
@@ -240,6 +358,7 @@ class OrderedRecovery:
             # A removal can race the list/inspect snapshot. Do not resurrect a
             # row removed by a newer destroy event from the same observation.
             current = {cid: c for cid, c in current.items() if cid in states}
+            self.current = current
             if len(events) >= 256:
                 # Docker only retains a finite history. Ambiguity must not
                 # resurrect containers that may have been manually stopped.
@@ -345,9 +464,11 @@ class OrderedRecovery:
             elif c.policy != "no":
                 reason = "Native restart policy; outside ordered recovery"
             elif not row["wanted"] and not reason:
-                reason = "Not previously running; start manually to adopt"
+                reason = "Kept stopped; start manually to enable recovery"
             elif row["attempts"] >= self.config.max_attempts and c.status != "running":
                 reason = "Retry limit reached: " + reason
+            elif not reason and c.status == "running":
+                reason = "Running"
             self.rows.append({"id": cid[:12], "name": c.name, "status": c.status,
                 "order": rules[cid].order if cid in rules else None,
                 "after": rules[cid].after if cid in rules else [], "wanted": row["wanted"],
@@ -425,8 +546,15 @@ class RecoveryService:
                 pass
             self.controller.store.close()
 
+    async def update_settings(self, host_id, settings):
+        if not self.owns_host(host_id):
+            raise RecoveryConflict("Ordered recovery is not enabled for this host")
+        await self.controller.update_settings(settings)
+        return self.status(host_id)
+
     def status(self, host_id):
         if not self.owns_host(host_id):
             return {"enabled": False, "rows": [], "error": "", "frozen": False}
         return {"enabled": True, "rows": self.controller.rows,
-                "error": self.controller.error, "frozen": self.controller.frozen}
+                "error": self.controller.error, "frozen": self.controller.frozen,
+                "configuration": self.controller.configuration()}

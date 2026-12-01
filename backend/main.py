@@ -82,6 +82,7 @@ from auth.utils import get_auditable_user_info
 from websocket.connection import ConnectionManager, DateTimeEncoder
 from websocket.rate_limiter import ws_rate_limiter
 from docker_monitor.monitor import DockerMonitor
+from docker_monitor.ordered_recovery import RecoveryConflict, RecoverySettings
 from docker_monitor.stats_history import live_window_points
 from batch_manager import BatchJobManager
 from utils.keys import make_composite_key
@@ -766,6 +767,20 @@ async def get_hosts(current_user: dict = Depends(get_current_user)):
 async def get_ordered_recovery(host_id: str):
     """Show automatic recovery decisions without changing container state."""
     return monitor.ordered_recovery.status(host_id)
+
+
+@app.put("/api/hosts/{host_id}/ordered-recovery", tags=["hosts"], dependencies=[Depends(require_capability("hosts.manage")), Depends(require_host_access)])
+async def update_ordered_recovery(host_id: str, settings: RecoverySettings):
+    """Persist recovery rules and apply them to subsequent automatic starts."""
+    try:
+        return await monitor.ordered_recovery.update_settings(host_id, settings)
+    except RecoveryConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:
+        logger.exception("Failed to save ordered recovery rules for host %s", host_id)
+        raise HTTPException(status_code=503, detail="Could not save recovery rules. Check host connectivity and data storage, then retry.")
 
 
 @app.post("/api/hosts", tags=["hosts"], dependencies=[Depends(require_capability("hosts.manage"))])
