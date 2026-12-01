@@ -494,6 +494,12 @@ class HttpHealthChecker:
             container_id: Composite container ID (host_id:short_id)
             event_data: Health check event data including retry configuration
         """
+        recovery = getattr(self.monitor, "ordered_recovery", None)
+        if recovery is not None and recovery.owns_host(host_id) is True:
+            # This opt-in host has one automatic lifecycle owner. HTTP checks
+            # still report health/alerts; process exits use the ordered queue.
+            logger.debug("HTTP auto-restart suppressed on ordered-recovery host %s", host_id)
+            return
         try:
             # Extract configuration from event_data
             max_attempts = event_data.get('max_restart_attempts', 3)

@@ -221,6 +221,7 @@ async def lifespan(app: FastAPI):
 
     # Connect security audit logger to event logger
     security_audit.set_event_logger(monitor.event_logger)
+    await monitor.ordered_recovery.start()
     monitor.monitoring_task = asyncio.create_task(monitor.monitor_containers())
     monitor.maintenance_task = asyncio.create_task(monitor.run_daily_maintenance())
 
@@ -290,6 +291,7 @@ async def lifespan(app: FastAPI):
     monitor.event_logger.log_system_event("DockMon Backend Shutting Down", "DockMon backend is shutting down", EventSeverity.INFO, LogEventType.SHUTDOWN)
 
     # Cancel and await background tasks to ensure clean shutdown
+    await monitor.ordered_recovery.close()
     if monitor.monitoring_task:
         monitor.monitoring_task.cancel()
         try:
@@ -759,6 +761,12 @@ async def get_hosts(current_user: dict = Depends(get_current_user)):
                 enriched_hosts.append(host_dict)
 
         return enriched_hosts
+
+@app.get("/api/hosts/{host_id}/ordered-recovery", tags=["hosts"], dependencies=[Depends(require_capability("containers.view")), Depends(require_host_access)])
+async def get_ordered_recovery(host_id: str):
+    """Show automatic recovery decisions without changing container state."""
+    return monitor.ordered_recovery.status(host_id)
+
 
 @app.post("/api/hosts", tags=["hosts"], dependencies=[Depends(require_capability("hosts.manage"))])
 async def add_host(config: DockerHostConfig, current_user: dict = Depends(get_current_user), rate_limit_check: bool = rate_limit_hosts, request: Request = None):

@@ -1,5 +1,9 @@
 # DockMon
 
+> This fork includes an **experimental, opt-in ordered recovery controller** for
+> local Docker hosts. See [configuration, behavior and limitations](docs/ordered-recovery.md).
+> The upstream behavior is unchanged unless `DOCKMON_ORDERED_RECOVERY_CONFIG` is set.
+
 A comprehensive Docker container monitoring and management platform with real-time monitoring, intelligent auto-restart, multi-channel alerting, and complete event logging.
 
 ![DockMon](https://img.shields.io/badge/DockMon-v2.5.0-blue.svg)

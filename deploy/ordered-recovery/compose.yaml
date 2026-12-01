@@ -1,0 +1,29 @@
+# Copy these deployment files to /dockmon; keep the checkout at /dockmon/source.
+services:
+  dockmon:
+    build:
+      context: ./source
+      dockerfile: docker/Dockerfile
+      args:
+        APP_VERSION: 2.5.0-ordered-recovery-dev
+    container_name: dockmon
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "8001:443"
+    environment:
+      TZ: Asia/Shanghai
+      PYTHONPATH: /app/backend
+      PYTHONUNBUFFERED: "1"
+      DOCKMON_ORDERED_RECOVERY_CONFIG: /app/config/recovery.json
+    volumes:
+      - ./data:/app/data
+      - ./recovery.json:/app/config/recovery.json:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /proc/sys/kernel/random/boot_id:/host/boot_id:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

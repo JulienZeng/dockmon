@@ -181,6 +181,10 @@ class UpdateExecutor:
         async def update_with_semaphore(record):
             async with semaphore:
                 try:
+                    recovery = getattr(self.monitor, "ordered_recovery", None)
+                    if recovery is not None and recovery.is_recovering(record['host_id']) is True:
+                        logger.info("Deferring auto-update until ordered recovery completes on %s", record['host_id'])
+                        return {"status": "skipped"}
                     # Refresh update record in new session
                     with self.db.get_session() as session:
                         update_record = session.query(ContainerUpdate).filter_by(

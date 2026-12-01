@@ -1,0 +1,15 @@
+[Unit]
+Description=Freeze DockMon recovery intent before Docker shutdown
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /dockmon/shutdown_guard.py thaw /dockmon/data
+ExecStop=/usr/bin/python3 /dockmon/shutdown_guard.py freeze /dockmon/data
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

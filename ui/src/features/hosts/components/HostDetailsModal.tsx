@@ -27,6 +27,7 @@ import { HostImagesTab } from './modal-tabs/HostImagesTab'
 import { HostNetworksTab } from './modal-tabs/HostNetworksTab'
 import { HostVolumesTab } from './modal-tabs/HostVolumesTab'
 import { HostEventsTab } from './modal-tabs/HostEventsTab'
+import { HostRecoveryTab } from './modal-tabs/HostRecoveryTab'
 
 export interface HostDetailsModalProps {
   /**
@@ -108,6 +109,11 @@ export function HostDetailsModal({
       id: 'events',
       label: 'Events',
       content: <HostEventsTab hostId={hostId} />,
+    },
+    {
+      id: 'recovery',
+      label: 'Recovery',
+      content: <HostRecoveryTab hostId={hostId} />,
     },
   ]
 

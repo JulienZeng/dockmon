@@ -14,7 +14,7 @@ from main import app
 
 GUARD_FOR_PARAM = {"host_id": require_host_access, "source_host_id": require_source_host_access}
 GUARDS = set(GUARD_FOR_PARAM.values())
-EXPECTED_HOST_ROUTE_COUNT = 44
+EXPECTED_HOST_ROUTE_COUNT = 45
 
 
 def _api_routes(routes):

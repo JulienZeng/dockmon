@@ -1,0 +1,11 @@
+{
+  "host_url": "unix:///var/run/docker.sock",
+  "boot_id_path": "/host/boot_id",
+  "shutdown_marker": "/app/data/recovery-shutdown",
+  "default_order": 500,
+  "max_attempts": 3,
+  "retry_delay": 15,
+  "event_grace": 2,
+  "exclude": ["dockmon"],
+  "rules": []
+}
