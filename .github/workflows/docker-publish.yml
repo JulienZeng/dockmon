@@ -149,14 +149,3 @@ jobs:
             "${IMAGE}:${BUILD_TAG}-amd64" \
             "${IMAGE}:${BUILD_TAG}-arm64"
           docker buildx imagetools inspect "${IMAGE}:${BUILD_TAG}"
-
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Update Docker Hub description
-        uses: peter-evans/dockerhub-description@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: ${{ secrets.DOCKERHUB_USERNAME }}/dockmon
-          readme-filepath: ./README.md
