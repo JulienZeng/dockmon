@@ -1,8 +1,56 @@
 # DockMon
 
-> This fork includes an **experimental, opt-in ordered recovery controller** for
-> local Docker hosts. See [configuration, behavior and limitations](docs/ordered-recovery.md).
-> The upstream behavior is unchanged unless `DOCKMON_ORDERED_RECOVERY_CONFIG` is set.
+本仓库是基于 [darthnorse/dockmon](https://github.com/darthnorse/dockmon) v2.5.0 的非官方二开分支，主要增加 **简体中文适配** 和 **容器顺序启动与异常恢复**，适用于希望继续使用原生 Docker 命令管理容器的家庭服务器场景。
+
+## 本分支的改动
+
+- **简体中文适配**：整合 [YHDSL 的中文翻译](https://github.com/yhdsl/dockmon)，覆盖界面、告警通知及中文标签、用户组支持，并补齐本分支新增页面的翻译。当前界面固定为简体中文，尚无中英切换选项；已有自定义通知模板和历史事件不会被覆盖。
+- **顺序启动与恢复**：开机后按顺序值逐个恢复应运行的容器，支持依赖容器、就绪超时和最短运行时长。有 Docker 健康检查时，需通过检查才会放行后续容器；异常退出时按规则重试。
+- **动态发现容器**：符合条件的新运行容器会自动纳入恢复管理，无需固定完整启动名单。可以在界面中设置特殊顺序和依赖，其余容器使用默认规则。
+- **保留原生命令操作**：继续使用 `docker compose up -d`、`docker compose down` 和 `docker start/stop/restart`。控制器观察容器事件并保存运行意图，手动停止的容器保持停止，`compose down` 删除的容器不会被重新创建。事件记录的边界见下文。
+
+中文翻译来源：[yhdsl/dockmon，提交 `7c58270`](https://github.com/yhdsl/dockmon/commit/7c582701854c16134525a2fc59a1fc081a64fbfa)。本分支保留原有更新源，使用本分支新增功能需要构建本分支代码，上游发布镜像不包含这些改动。
+
+## 顺序恢复如何部署和启用
+
+**顺序恢复为实验性功能，默认关闭。** 设置 `DOCKMON_ORDERED_RECOVERY_CONFIG` 并完成配套配置后才会启用；未启用时沿用上游的容器恢复机制，中文界面仍然可用。
+
+DockMon 与需要管理的容器部署在同一台主机即可，启动关系如下：
+
+```text
+主机开机 → Docker 服务启动 → DockMon 自动启动 → 按规则逐个恢复业务容器
+```
+
+| 对象 | 重启策略 | 启动与恢复由谁负责 |
+| --- | --- | --- |
+| DockMon 自身 | `restart: unless-stopped` | Docker 原生重启机制；DockMon 自身不参与排序 |
+| 参与顺序恢复的业务容器 | `restart: "no"` | DockMon 顺序恢复控制器 |
+| 保留其他原生重启策略的容器 | 原有策略 | Docker；不纳入顺序恢复，可能提前启动 |
+
+DockMon 不会自动修改业务容器或 Compose 文件中的重启策略。参与排序的容器改用 `restart: "no"` 后，异常恢复也由 DockMon 负责。若手动停止 DockMon，`unless-stopped` 会让它在下次开机时继续保持停止，需要手动启动。
+
+当前新增的顺序恢复功能仅支持 **本机 Unix Docker socket 上的单个主机**，尚不支持通过远程 Agent 或 TCP 连接执行顺序恢复。部署时需要持久化 DockMon 数据目录、挂载宿主机 boot ID，并配置正常关机时冻结运行意图的 systemd guard。
+
+启用后，在 **主机 → 主机详情 → 顺序恢复 → 编辑规则** 中设置：
+
+- **启动顺序**：数值越小越先启动，相同值按容器名称排序。
+- **等待这些容器就绪**：搜索并勾选依赖容器，支持多选。
+- **就绪超时、最短运行时长**：控制何时认定容器已就绪。
+- **新容器的默认顺序**：为后续自动发现的容器提供默认规则。
+
+保存规则无需重启 DockMon，也不会立即启停容器。完整的启用、迁移、配置优先级和停用方法见 [顺序恢复说明](docs/ordered-recovery.md)，配套部署文件位于 [deploy/ordered-recovery](deploy/ordered-recovery/)。
+
+## 当前边界
+
+- 顺序控制作用于自动恢复；用户显式执行的 Docker 启动、重启命令立即生效，可以绕过自动队列。
+- 首次启用时，需要先让希望自动恢复的容器正常运行，以便记录运行意图；不会仅因发现一个从未运行的停止容器就启动它。
+- 启用顺序恢复的主机由该控制器统一调度。原有 Auto-Restart 和 HTTP 健康检查的自动重启动作暂停，HTTP 检查与告警继续工作；镜像自动更新在恢复队列未完成时推迟。
+- Docker 事件记录存在丢失和观察窗口，控制器离线或断电瞬间的停止操作不能保证完全无歧义。无法确定退出原因时可能需要手动启动，具体情形见 [与原生命令的边界](docs/ordered-recovery.md#与原生命令的边界)。
+- 当前已完成本地隔离环境验证，尚未完成真实 Ubuntu / Hyper-V 主机的重启、强制关机和断电验收。
+
+---
+
+## 上游项目介绍
 
 A comprehensive Docker container monitoring and management platform with real-time monitoring, intelligent auto-restart, multi-channel alerting, and complete event logging.
 
@@ -17,10 +65,6 @@ A comprehensive Docker container monitoring and management platform with real-ti
 <p align="center">
   <img src="screenshots/dashboard.png" alt="DockMon Dashboard" width="800">
 </p>
-
-## 简体中文界面
-
-本分支整合了 [YHDSL 的 DockMon 简体中文翻译](https://github.com/yhdsl/dockmon)（来源提交 `7c582701854c16134525a2fc59a1fc081a64fbfa`），涵盖界面、告警通知和中文标签/用户组支持，并补充了本分支新增的顺序启动与恢复页面。当前界面固定为简体中文，尚无中英切换选项。保留原项目的更新源；已有自定义通知模板与历史事件不会被覆盖。
 
 ## Key Features
 
