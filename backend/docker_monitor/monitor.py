@@ -351,7 +351,7 @@ class DockerMonitor:
 
         self._load_persistent_config()  # Load saved hosts and configs
         from docker_monitor.ordered_recovery import RecoveryService
-        self.ordered_recovery = RecoveryService(self, os.getenv("DOCKMON_ORDERED_RECOVERY_CONFIG"))
+        self.ordered_recovery = RecoveryService(self)
 
     def add_host(self, config: DockerHostConfig, existing_id: str = None, skip_db_save: bool = False, suppress_event_loop_errors: bool = False) -> DockerHost:
         """Add a new Docker host to monitor"""

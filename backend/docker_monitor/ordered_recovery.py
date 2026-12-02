@@ -17,6 +17,7 @@ import sqlite3
 import time
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from docker_monitor.recovery_host import HostRecoveryEvidence
 
 logger = logging.getLogger(__name__)
 PREFIX = "dockmon.recovery."
@@ -63,11 +64,19 @@ class RecoveryConflict(Exception):
     pass
 
 
+class RecoveryActivation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(strict=True)
+    revision: int = Field(ge=0, strict=True)
+
+
 class RecoveryConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     host_url: str = "unix:///var/run/docker.sock"
-    boot_id_path: str = "/host/boot_id"
-    shutdown_marker: str = "/app/data/recovery-shutdown"
+    # Accepted only for compatibility with older controller state/tools.
+    # Application-managed recovery uses the existing /host/proc and /hostfs mounts.
+    boot_id_path: str = "/host/proc/sys/kernel/random/boot_id"
+    shutdown_marker: str | None = None
     default_order: int = Field(500, ge=0, le=100000)
     max_attempts: int = Field(3, ge=1, le=20)
     retry_delay: float = Field(15, ge=1, le=300)
@@ -87,6 +96,7 @@ class ContainerView:
     started: float = 0
     auto_remove: bool = False
     stop_signal: str = "15"
+    manual_stopped: bool | None = None
 
     @classmethod
     def from_attrs(cls, attrs):
@@ -118,6 +128,7 @@ class RecoveryStore:
         self.db = sqlite3.connect(path)
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute("CREATE TABLE IF NOT EXISTS recovery (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS recovery_control (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
 
     def load(self):
         row = self.db.execute("SELECT payload FROM recovery WHERE id=1").fetchone()
@@ -127,20 +138,38 @@ class RecoveryStore:
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO recovery VALUES (1, ?)", (json.dumps(data),))
 
+    def control(self):
+        row = self.db.execute("SELECT payload FROM recovery_control WHERE id=1").fetchone()
+        return json.loads(row[0]) if row else {"enabled": False, "host_id": None, "engine_id": None, "revision": 0}
+
+    def save_control(self, control, data=None):
+        with self.db:
+            if data is not None:
+                self.db.execute("INSERT OR REPLACE INTO recovery VALUES (1, ?)", (json.dumps(data),))
+            self.db.execute("INSERT OR REPLACE INTO recovery_control VALUES (1, ?)", (json.dumps(control),))
+
     def close(self):
         self.db.close()
         self.lock.close()
 
 
 class DockerRecoveryAdapter:
-    def __init__(self, client):
-        self.client = client
+    def __init__(self, client, evidence=None):
+        self.client, self.evidence = client, evidence
+
+    def _view(self, attrs):
+        view = ContainerView.from_attrs(attrs)
+        if self.evidence and view.policy == "no" and not view.auto_remove and not view.labels.get("com.docker.swarm.service.name"):
+            view.manual_stopped = self.evidence.manual_stop(view)
+        return view
 
     async def snapshot(self):
         def fetch():
-            self.current_time = datetime.fromisoformat(
-                self.client.info()["SystemTime"].replace("Z", "+00:00")).timestamp()
-            return [ContainerView.from_attrs(c.attrs) for c in self.client.containers.list(all=True)]
+            info = self.client.info()
+            self.current_time = datetime.fromisoformat(info["SystemTime"].replace("Z", "+00:00")).timestamp()
+            if self.evidence:
+                self.evidence.configure(info)
+            return [self._view(c.attrs) for c in self.client.containers.list(all=True)]
         return await asyncio.to_thread(fetch)
 
     async def events(self, since, until):
@@ -151,8 +180,7 @@ class DockerRecoveryAdapter:
         return await asyncio.to_thread(fetch)
 
     async def inspect(self, container_id):
-        return await asyncio.to_thread(lambda: ContainerView.from_attrs(
-            self.client.containers.get(container_id).attrs))
+        return await asyncio.to_thread(lambda: self._view(self.client.containers.get(container_id).attrs))
 
     async def start(self, container_id):
         await asyncio.to_thread(lambda: self.client.containers.get(container_id).start())
@@ -235,12 +263,12 @@ class OrderedRecovery:
         entries.sort(key=lambda e: (e["rule"]["order"] if e["rule"] else self.config.default_order, e["name"]))
         return {**self.settings.model_dump(), "file_default_order": self.config.default_order, "entries": entries}
 
-    async def update_settings(self, settings):
+    async def update_settings(self, settings, control=None):
         async with self._lock:
             if settings.revision != self.settings.revision:
                 raise RecoveryConflict("Recovery rules changed in another session. Reload the rules before saving.")
-            marker = Path(self.config.shutdown_marker)
-            if self.frozen or (marker.exists() and marker.read_text().strip() == self.boot_id):
+            marker = Path(self.config.shutdown_marker) if self.config.shutdown_marker else None
+            if self.frozen or (marker and marker.exists() and marker.read_text().strip() == self.boot_id):
                 raise RecoveryConflict("Recovery is frozen for host shutdown. Save after the host is available.")
             if self.active:
                 raise RecoveryConflict("A container is starting. Wait for its readiness check before saving.")
@@ -277,7 +305,10 @@ class OrderedRecovery:
 
             saved = settings.model_copy(update={"revision": self.settings.revision + 1})
             data = {**self.data, "settings": saved.model_dump()}
-            self.store.save(data)
+            if control is None:
+                self.store.save(data)
+            else:
+                self.store.save_control(control, data)
             self.data, self.settings = data, saved
             self.current = current
             observed = {cid: c for cid, c in current.items() if cid in data["containers"]}
@@ -316,7 +347,8 @@ class OrderedRecovery:
                 # Non-terminating signals must not disable supervision.
                 signal = event.get("Actor", {}).get("Attributes", {}).get("signal", "")
                 stop_signal = current[cid].stop_signal if cid in current else "15"
-                if action == "stop" or str(signal) in ("9", "15", "SIGKILL", "SIGTERM", stop_signal):
+                manual = current[cid].manual_stopped if cid in current else None
+                if manual is not False and (action == "stop" or str(signal) in ("9", "15", "SIGKILL", "SIGTERM", stop_signal)):
                     row.update(wanted=False, error="Manually stopped")
                 row["quiet_until"] = now + self.config.event_grace
             elif action == "start":
@@ -335,8 +367,8 @@ class OrderedRecovery:
     async def tick(self):
         async with self._lock:
             now = self.clock()
-            marker = Path(self.config.shutdown_marker)
-            self.frozen = marker.exists() and marker.read_text().strip() == self.boot_id
+            marker = Path(self.config.shutdown_marker) if self.config.shutdown_marker else None
+            self.frozen = bool(marker and marker.exists() and marker.read_text().strip() == self.boot_id)
             if self.frozen:
                 ack = marker.with_name(marker.name + ".ack")
                 if not ack.exists() or ack.read_text().strip() != self.boot_id:
@@ -364,7 +396,7 @@ class OrderedRecovery:
                 # resurrect containers that may have been manually stopped.
                 self.error = "Docker event replay reached its limit; stopped containers require a manual start"
                 for cid, c in current.items():
-                    if c.status != "running":
+                    if c.status != "running" and c.manual_stopped is None:
                         states[cid].update(wanted=False, error="Event history incomplete; manual start required")
             self.data["cursor"] = cutoff
             for cid in list(states):
@@ -380,6 +412,14 @@ class OrderedRecovery:
                         and not (self._first_observation and self.new_boot)):
                     row["quiet_until"] = max(row["quiet_until"], now + self.config.event_grace + 1)
                 row["observed_status"] = c.status
+                # The daemon persists this flag for native stop/kill, but not
+                # daemon shutdown. Reconcile even if the event buffer was lost.
+                if c.status in ("exited", "created", "dead") and c.manual_stopped is True:
+                    row.update(wanted=False, error="Manually stopped")
+                elif c.status == "running" and c.manual_stopped is False and not row["wanted"]:
+                    # A native start may have happened while event replay was
+                    # unavailable. A verified running container is safe to adopt.
+                    row.update(wanted=True, attempts=0, next_attempt=0, error="")
                 if c.status == "running" and now >= row["quiet_until"]:
                     if now - c.started >= 60 and c.health in (None, "healthy"):
                         row.update(attempts=0, error="")
@@ -390,7 +430,7 @@ class OrderedRecovery:
                     finished_events = any(
                         (e.get("id") or e.get("Actor", {}).get("ID")) == cid
                         and e.get("Action", e.get("status")) == "die" for e in events)
-                    if not finished_events:
+                    if not finished_events and c.manual_stopped is None:
                         row.update(wanted=False, error="Unobserved exit while controller was offline; manual start required")
             self._first_observation = False
             self._persist()
@@ -401,6 +441,7 @@ class OrderedRecovery:
                     rules[cid] = self.rule(c)
                 except ValueError as exc:
                     errors[cid] = "Invalid recovery labels: " + str(exc)
+            self.error = ""
             if self.active:
                 cid, deadline = self.active
                 c, row = current.get(cid), states.get(cid)
@@ -435,6 +476,9 @@ class OrderedRecovery:
                 # or recreation never causes us to start a different container.
                 try:
                     fresh = await self.adapter.inspect(cid)
+                    if fresh.manual_stopped is True:
+                        row.update(wanted=False, error="Manually stopped")
+                        continue
                     if fresh.status not in ("exited", "created") or fresh.policy != "no":
                         continue
                     row["attempts"] += 1
@@ -490,40 +534,150 @@ class OrderedRecovery:
 
 
 class RecoveryService:
-    """DockMon lifecycle integration; no behavior change without explicit opt-in."""
+    """Persisted, application-managed recovery for one local Docker host."""
 
-    def __init__(self, monitor, config_path):
-        self.monitor, self.config_path = monitor, config_path
-        self.host_id = None
+    def __init__(self, monitor, data_dir=None, evidence_factory=HostRecoveryEvidence):
+        self.monitor = monitor
+        self.data_dir, self.evidence_factory = data_dir, evidence_factory
+        self.store = None
+        self.control = {"enabled": False, "host_id": None, "engine_id": None, "revision": 0}
         self.controller = None
+        self.error = ""
+        self.checks = []
+        self._lock = asyncio.Lock()
+        self._supervisor = None
 
     async def start(self):
-        if not self.config_path:
-            return
-        config = RecoveryConfig.model_validate_json(Path(self.config_path).read_text())
-        if not config.host_url.startswith("unix://"):
-            raise ValueError("Ordered recovery currently requires the local Unix Docker socket")
-        matches = [hid for hid, host in self.monitor.hosts.items() if host.url == config.host_url]
-        if len(matches) != 1 or matches[0] not in self.monitor.clients:
-            raise ValueError("Configure exactly one matching local Docker host before enabling ordered recovery")
-        boot = Path(config.boot_id_path).read_text().strip()
-        if not boot:
-            raise ValueError("Host boot ID is empty")
         from config.paths import DATA_DIR
-        self.host_id = matches[0]
-        store = RecoveryStore(Path(DATA_DIR) / "ordered-recovery.db")
-        self.controller = OrderedRecovery(config, store,
-            DockerRecoveryAdapter(self.monitor.clients[self.host_id]), boot)
-        self.controller.task = asyncio.create_task(self.controller.run())
+        self.store = RecoveryStore(Path(self.data_dir or DATA_DIR) / "ordered-recovery.db")
+        self.control = self.store.control()
+        # Start the web application even if host evidence is temporarily missing.
+        # owns_host still suppresses competing restarters while recovery is blocked.
+        if self.control["enabled"]:
+            async with self._lock:
+                await self._resume()
+        self._supervisor = asyncio.create_task(self._watch_host())
+
+    def _client(self, host_id):
+        host = self.monitor.hosts.get(host_id)
+        if not host or not host.url.startswith("unix://"):
+            raise ValueError("Ordered recovery requires a local Unix Docker host")
+        if sum(h.url == host.url for h in self.monitor.hosts.values()) != 1:
+            raise ValueError("Configure exactly one matching local Docker host before enabling ordered recovery")
+        if self.control["host_id"] not in (None, host_id):
+            raise ValueError("Ordered recovery is configured for another host")
+        client = self.monitor.clients.get(host_id)
+        if client is None:
+            raise ValueError("Local Docker host is disconnected")
+        return client
+
+    async def _environment(self, host_id):
+        checks = []
+        evidence = self.evidence_factory()
+        boot = None
+        views = []
+        client = None
+        for key, title, operation in (
+            ("local_host", "本机 Docker 连接", lambda: self._client(host_id)),
+            ("host_proc", "宿主机启动信息（/proc → /host/proc:ro）", evidence.boot_id),
+        ):
+            try:
+                value = await asyncio.to_thread(operation) if key == "host_proc" else operation()
+                if key == "local_host":
+                    client = value
+                else:
+                    boot = value
+                checks.append({"id": key, "title": title, "ok": True, "detail": ""})
+            except Exception as exc:
+                checks.append({"id": key, "title": title, "ok": False, "detail": str(exc)})
+        adapter = DockerRecoveryAdapter(client, evidence) if client else None
+        try:
+            if adapter is None:
+                raise ValueError("Local Docker host is disconnected")
+            views = await adapter.snapshot()
+            checks.append({"id": "host_files", "title": "Docker 停止状态（/ → /hostfs:ro）", "ok": True, "detail": ""})
+        except Exception as exc:
+            checks.append({"id": "host_files", "title": "Docker 停止状态（/ → /hostfs:ro）", "ok": False, "detail": str(exc)})
+        self.checks = checks
+        return adapter, views, boot, all(c["ok"] for c in checks)
+
+    async def _preview(self, host_id):
+        client = self._client(host_id)
+        ctl = OrderedRecovery(RecoveryConfig(), self.store, DockerRecoveryAdapter(client),
+                              self.store.load().get("boot", ""))
+        ctl.active = None
+        ctl.current = {c.id: c for c in await ctl.adapter.snapshot()}
+        for c in ctl.current.values():
+            ctl._row(c)
+        rules, errors = {}, {}
+        for cid, c in ctl.current.items():
+            try:
+                rules[cid] = ctl.rule(c)
+            except ValueError as exc:
+                errors[cid] = str(exc)
+        ctl._render(ctl.current, rules, errors, time.time())
+        return ctl
+
+    async def _resume(self):
+        try:
+            host_id = self.control["host_id"]
+            adapter, _, boot, ready = await self._environment(host_id)
+            if not ready:
+                raise ValueError("Recovery prerequisites are not satisfied")
+            if self.control["engine_id"] != adapter.evidence.engine_id:
+                raise ValueError("Docker engine identity changed; disable and re-enable recovery")
+            self.controller = OrderedRecovery(RecoveryConfig(), self.store, adapter, boot)
+            self.controller.task = asyncio.create_task(self.controller.run())
+            self.error = ""
+        except Exception as exc:
+            self.error = str(exc)
+            self.controller = None
+
+    async def _stop_controller(self):
+        ctl = self.controller
+        if ctl is None:
+            return
+        # Wait for an already dispatched Docker call instead of cancelling its
+        # to_thread wrapper while the call can still start a container.
+        async with ctl._lock:
+            task = ctl.task
+            if task:
+                task.cancel()
+        if task:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        self.controller = None
+
+    async def _watch_host(self):
+        while True:
+            await asyncio.sleep(5)
+            try:
+                async with self._lock:
+                    if not self.control["enabled"]:
+                        continue
+                    if self.controller:
+                        try:
+                            if self._client(self.control["host_id"]) is not self.controller.adapter.client:
+                                await self._stop_controller()
+                        except ValueError as exc:
+                            await self._stop_controller()
+                            self.error = str(exc)
+                    if self.controller is None:
+                        await self._resume()
+            except Exception as exc:
+                self.error = str(exc)
+                logger.exception("Could not reconcile recovery host")
 
     def owns_host(self, host_id):
-        return self.host_id is not None and self.host_id == host_id
+        return self.control["enabled"] and self.control["host_id"] == host_id
 
     def is_recovering(self, host_id):
         if not self.owns_host(host_id):
             return False
         ctl = self.controller
-        return bool(ctl.active or ctl.frozen or not ctl.rows or any(
+        return ctl is None or bool(ctl.error or ctl.active or not ctl.rows or any(
             r["wanted"] and r["status"] in ("exited", "created")
             and r["reason"] not in ("Excluded", "Native restart policy; outside ordered recovery")
             for r in ctl.rows))
@@ -531,30 +685,104 @@ class RecoveryService:
     async def manual_stop(self, host_id, short_id):
         if not self.owns_host(host_id):
             return
-        async with self.controller._lock:
-            for cid, row in self.controller.data["containers"].items():
-                if cid.startswith(short_id):
-                    row.update(wanted=False, error="Manually stopped")
-            self.controller.store.save(self.controller.data)
+        async with self._lock:
+            ctl = self.controller
+            if ctl:
+                async with ctl._lock:
+                    for cid, row in ctl.data["containers"].items():
+                        if cid.startswith(short_id):
+                            row.update(wanted=False, error="Manually stopped")
+                    ctl._persist()
+            else:
+                data = self.store.load()
+                for cid, row in data["containers"].items():
+                    if cid.startswith(short_id):
+                        row.update(wanted=False, error="Manually stopped")
+                self.store.save(data)
 
     async def close(self):
-        if self.controller:
-            self.controller.task.cancel()
+        if self._supervisor:
+            self._supervisor.cancel()
             try:
-                await self.controller.task
+                await self._supervisor
             except asyncio.CancelledError:
                 pass
-            self.controller.store.close()
+        async with self._lock:
+            await self._stop_controller()
+            if self.store:
+                self.store.close()
+
+    async def set_enabled(self, host_id, activation):
+        async with self._lock:
+            if activation.revision != self.control["revision"]:
+                raise RecoveryConflict("Recovery state changed in another session. Reload and retry.")
+            if self.control["host_id"] not in (None, host_id):
+                raise RecoveryConflict("Ordered recovery is configured for another host")
+            if activation.enabled == self.control["enabled"]:
+                return await self._status(host_id)
+            control = {**self.control, "enabled": activation.enabled, "host_id": host_id,
+                       "revision": self.control["revision"] + 1}
+            if activation.enabled:
+                adapter, views, boot, ready = await self._environment(host_id)
+                if not ready:
+                    raise ValueError("Recovery prerequisites are not satisfied")
+                ctl = OrderedRecovery(RecoveryConfig(), self.store, adapter, boot)
+                # Explicit enabling adopts only containers running now. Stops
+                # performed while the feature was off must not be undone.
+                ctl.data.update(boot=boot, cursor=int(adapter.current_time), containers={}, active=None)
+                ctl.active = None
+                ctl.current = {c.id: c for c in views}
+                for c in views:
+                    ctl._row(c)
+                ctl._first_observation = False
+                control["engine_id"] = adapter.evidence.engine_id
+                self.store.save_control(control, ctl.data)
+                self.control, self.controller = control, ctl
+                ctl.task = asyncio.create_task(ctl.run())
+            else:
+                await self._stop_controller()
+                try:
+                    self.store.save_control(control)
+                except Exception:
+                    await self._resume()
+                    raise
+                self.control = control
+            self.error = ""
+            return await self._status(host_id)
 
     async def update_settings(self, host_id, settings):
-        if not self.owns_host(host_id):
-            raise RecoveryConflict("Ordered recovery is not enabled for this host")
-        await self.controller.update_settings(settings)
-        return self.status(host_id)
+        async with self._lock:
+            self._client(host_id)
+            ctl = self.controller if self.owns_host(host_id) and self.controller else await self._preview(host_id)
+            control = None
+            if self.control["host_id"] is None:
+                control = {**self.control, "host_id": host_id, "revision": self.control["revision"] + 1}
+            await ctl.update_settings(settings, control)
+            if control is not None:
+                self.control = control
+            return await self._status(host_id)
 
-    def status(self, host_id):
-        if not self.owns_host(host_id):
-            return {"enabled": False, "rows": [], "error": "", "frozen": False}
-        return {"enabled": True, "rows": self.controller.rows,
-                "error": self.controller.error, "frozen": self.controller.frozen,
-                "configuration": self.controller.configuration()}
+    async def status(self, host_id):
+        async with self._lock:
+            return await self._status(host_id)
+
+    async def _status(self, host_id):
+        enabled = self.owns_host(host_id)
+        ctl = self.controller if enabled else None
+        problem = self.error if enabled else ""
+        checks = self.checks
+        if ctl is not None and ctl.error:
+            await self._environment(host_id)
+            checks = self.checks
+        if ctl is None:
+            await self._environment(host_id)
+            checks = self.checks
+            try:
+                ctl = await self._preview(host_id)
+            except Exception as exc:
+                problem = str(exc)
+        return {"enabled": enabled, "revision": self.control["revision"],
+                "running": enabled and self.controller is not None and not self.controller.error,
+                "rows": ctl.rows if ctl else [], "error": problem or (ctl.error if ctl else ""),
+                "frozen": False, "checks": checks,
+                "configuration": ctl.configuration() if ctl else None}

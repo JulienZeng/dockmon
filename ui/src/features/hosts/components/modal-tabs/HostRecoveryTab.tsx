@@ -6,6 +6,7 @@ import { useAuth } from '@/features/auth/AuthContext'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
+import { Switch } from '@/components/ui/switch'
 import { RecoveryDependencySelect } from './RecoveryDependencySelect'
 import { recoveryMessage, recoverySource, containerState } from './recoveryText'
 
@@ -37,6 +38,9 @@ interface Settings {
 
 interface RecoveryStatus {
   enabled: boolean
+  revision: number
+  running: boolean
+  checks: Array<{ id: string; title: string; ok: boolean; detail: string }>
   frozen: boolean
   error: string
   configuration?: Settings & { file_default_order: number; entries: RuleEntry[] }
@@ -136,15 +140,27 @@ function RecoveryPanel({ hostId }: { hostId: string }) {
       setNotice('规则已保存，将用于后续的自动启动。')
     },
   })
+  const activation = useMutation({
+    mutationFn: (enabled: boolean) => apiClient.put<RecoveryStatus>(`/hosts/${hostId}/ordered-recovery/enabled`, {
+      enabled, revision: data?.revision,
+    }),
+    onSuccess: async (result) => {
+      await queryClient.cancelQueries({ queryKey })
+      queryClient.setQueryData(queryKey, result)
+      setNotice(result.enabled ? '顺序恢复已启用，正在运行的业务容器将纳入管理。' : '顺序恢复已关闭，规则已保留，容器当前状态不变。')
+    },
+    onError: () => { void queryClient.invalidateQueries({ queryKey }) },
+  })
 
   if (isLoading) return <p className="p-6">正在加载恢复状态…</p>
   if (!data && error) return <p role="alert" className="p-6 text-red-400">{recoveryMessage(error.message)}</p>
-  if (!data?.enabled) return <p className="p-6 text-muted-foreground">此主机尚未启用顺序恢复。</p>
+  if (!data) return <p className="p-6">暂时无法读取恢复状态。</p>
 
   const configuration = data.configuration
   const active = data.rows.some(row => row.active)
   const stale = draft !== null && draft.revision !== configuration?.revision
   const defaultOrder = configuration?.default_order ?? configuration?.file_default_order ?? 500
+  const ready = data.checks.length > 0 && data.checks.every(check => check.ok)
   const edit = () => {
     if (configuration) setDraft(startDraft(configuration))
     save.reset()
@@ -192,9 +208,40 @@ function RecoveryPanel({ hostId }: { hostId: string }) {
           自动启动时逐个拉起容器，等待就绪后再启动下一个。顺序值越小越先启动，相同值按容器名称排序。新容器的默认顺序值为 {defaultOrder}。
         </p>
       </div>
-      {!draft && canManage && configuration && <Button onClick={edit} disabled={data.frozen}>
+      {!draft && canManage && configuration && <Button onClick={edit} disabled={data.frozen || activation.isPending}>
         <Pencil className="h-4 w-4" /> 编辑规则
       </Button>}
+    </div>
+    <div className="space-y-3 rounded-xl border border-border bg-surface-2 p-4">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <label htmlFor="ordered-recovery-enabled" className="font-medium">启用顺序恢复</label>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {data.enabled
+              ? data.running ? '已启用：开机恢复和异常退出由 DockMon 按规则调度。' : '已启用，但恢复已暂停。请检查下方状态。'
+              : '已关闭：可先编辑规则，准备好后再启用。'}
+          </p>
+        </div>
+        <Switch id="ordered-recovery-enabled" checked={data.enabled}
+          onCheckedChange={enabled => activation.mutate(enabled)}
+          disabled={!canManage || activation.isPending || save.isPending || draft !== null || !!error || (!data.enabled && !ready)} />
+      </div>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        开启时接纳当前运行中且重启策略为“no”的业务容器；已经停止的容器保持停止。关闭后规则保留，现有容器继续保持当前状态。
+        {draft && ' 请先保存或取消规则编辑，再切换开关。'}
+      </p>
+      {activation.isPending && <p role="status" className="text-sm">正在切换，请等待当前操作完成…</p>}
+      {activation.error && <p role="alert" className="text-sm text-red-400">{errorMessage(activation.error)}</p>}
+      <details open={!ready} className="text-sm">
+        <summary className="cursor-pointer text-muted-foreground">运行条件 · {ready ? '已满足' : '需要处理'}</summary>
+        <ul className="mt-2 space-y-2">
+          {data.checks.map(check => <li key={check.id} className={check.ok ? 'text-green-400' : 'text-amber-400'}>
+            {check.ok ? '✓' : '○'} {check.title}
+            {!check.ok && <p className="mt-1 text-xs">{recoveryMessage(check.detail)}</p>}
+          </li>)}
+        </ul>
+        <p className="mt-2 text-xs text-muted-foreground">复用原项目的宿主机只读挂载。设置与恢复状态保存在 DockMon 数据目录，无需额外的宿主机服务。</p>
+      </details>
     </div>
     {notice && <p role="status" className="rounded-lg border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-400">{notice}</p>}
     {error && <p role="alert" className="text-sm text-red-400">无法刷新恢复状态： {recoveryMessage(error.message)}</p>}
@@ -208,9 +255,9 @@ function RecoveryPanel({ hostId }: { hostId: string }) {
           <Input type="number" min={0} max={100000} step={1} value={draft.defaultOrder}
             placeholder={String(draft.fileDefaultOrder)} onChange={event => changeDefault(event.target.value)} disabled={save.isPending} />
         </label>
-        <p className="mt-2 text-xs text-muted-foreground">留空时沿用配置文件中的默认值 {draft.fileDefaultOrder}。</p>
+        <p className="mt-2 text-xs text-muted-foreground">留空时使用内置默认值 {draft.fileDefaultOrder}。</p>
         <p className="mt-3 text-sm text-muted-foreground">
-          此处保存的规则优先于容器标签和配置文件。“恢复继承”会移除此处的自定义规则。保存后立即用于后续自动启动，手动停止的容器仍保持停止。
+          此处保存的规则优先于容器标签和默认值。“恢复继承”会移除此处的自定义规则。保存后立即用于后续自动启动，手动停止的容器仍保持停止。
         </p>
       </div>
       {stale && <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/40 p-3 text-sm text-amber-400">
@@ -278,7 +325,7 @@ function RecoveryPanel({ hostId }: { hostId: string }) {
           <td className="px-3 py-3 font-mono">{row.order ?? '—'}</td>
           <td className="px-3 py-3 font-medium">{row.name}</td>
           <td className="px-3 py-3">{containerState(row.status)}</td>
-          <td className="px-3 py-3">{row.wanted ? '是' : '否'}</td>
+          <td className="px-3 py-3">{data.enabled ? row.wanted ? '是' : '否' : '未启用'}</td>
           <td className="px-3 py-3">{row.after.join(', ') || '—'}</td>
           <td className="px-3 py-3"><Badge variant="outline">{recoverySource(configuration?.entries.find(entry => entry.name === row.name)?.source ?? '—')}</Badge></td>
           <td className="px-3 py-3">{row.attempts}</td>
@@ -287,7 +334,9 @@ function RecoveryPanel({ hostId }: { hostId: string }) {
       </table></div>
       {data.rows.length === 0 && <p className="text-sm text-muted-foreground">正在等待发现容器。</p>}
       <p className="text-xs leading-relaxed text-muted-foreground">
-        手动 Docker 命令立即生效。运行中且重启策略为“no”的容器会自动纳入管理。HTTP 健康检查继续报告告警；此主机上的健康检查自动重启和原有“自动重启”功能暂停，由顺序恢复统一调度。
+        {data.enabled
+          ? '手动 Docker 命令立即生效。运行中且重启策略为“no”的容器会自动纳入管理。HTTP 健康检查继续报告告警；此主机上的健康检查自动重启和原有“自动重启”功能暂停，由顺序恢复统一调度。'
+          : '顺序恢复关闭时，本页不会自动启停容器。其他自动重启功能及 Docker 原生重启策略按各自设置执行。'}
       </p>
     </>}
   </div>

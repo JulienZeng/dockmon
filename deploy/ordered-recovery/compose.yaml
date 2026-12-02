@@ -1,11 +1,8 @@
-# Copy these deployment files to /dockmon; keep the checkout at /dockmon/source.
+# Uses only the upstream deployment mounts, including its two optional host mounts.
+# Configure and enable recovery in Hosts → Host details → Recovery after deployment.
 services:
   dockmon:
-    build:
-      context: ./source
-      dockerfile: docker/Dockerfile
-      args:
-        APP_VERSION: 2.5.0-ordered-recovery-dev
+    image: julienzeng/dockmon:ordered-recovery
     container_name: dockmon
     restart: unless-stopped
     security_opt:
@@ -16,12 +13,11 @@ services:
       TZ: Asia/Shanghai
       PYTHONPATH: /app/backend
       PYTHONUNBUFFERED: "1"
-      DOCKMON_ORDERED_RECOVERY_CONFIG: /app/config/recovery.json
     volumes:
       - ./data:/app/data
-      - ./recovery.json:/app/config/recovery.json:ro
       - /var/run/docker.sock:/var/run/docker.sock
-      - /proc/sys/kernel/random/boot_id:/host/boot_id:ro
+      - /proc:/host/proc:ro
+      - /:/hostfs:ro
     logging:
       driver: json-file
       options:
