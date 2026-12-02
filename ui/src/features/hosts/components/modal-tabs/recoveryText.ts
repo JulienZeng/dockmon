@@ -27,6 +27,7 @@ const messages: Record<string, string> = {
   'Kept stopped; start manually to enable recovery': '保持停止；手动启动后重新纳入自动恢复',
   'Queued for recovery': '等待自动恢复',
   'Exited or readiness timed out': '容器已退出或就绪检查超时',
+  'Exited before becoming ready': '容器在就绪前退出',
   'Event history incomplete; manual start required': '事件记录不完整，请手动启动',
   'Unobserved exit while controller was offline; manual start required': '控制器离线期间容器退出，原因无法确认，请手动启动',
   'Docker event replay reached its limit; stopped containers require a manual start': 'Docker 事件回放已达上限，已停止的容器需要手动启动',
@@ -43,6 +44,18 @@ const messages: Record<string, string> = {
   'Input should be a valid number': '请输入有效数字',
   'Input should be a finite number': '请输入有限数值',
   'Field required': '此项必填',
+  'HTTP checker unavailable': 'HTTP 检查服务暂不可用。',
+  'HTTP check missing or disabled': '尚未配置或启用 HTTP 健康检查。',
+  'HTTP check must run from DockMon': '顺序恢复需要由 DockMon 执行 HTTP 检查，不支持 Agent 检查结果。',
+  'Waiting for HTTP check from this container start': '等待本次容器启动后的 HTTP 检查',
+  'HTTP check result expired': 'HTTP 检查结果已过期，等待新的检查',
+  'Waiting for running container': '等待容器运行',
+  'Waiting for minimum uptime': '等待达到最短运行时长',
+  'Docker HEALTHCHECK is not configured': '尚未配置 Docker HEALTHCHECK',
+}
+
+export function readinessLabel(mode: string): string {
+  return ({ docker: 'Docker 原生', http: 'DockMon HTTP', auto: '兼容模式' } as Record<string, string>)[mode] ?? '兼容模式'
 }
 
 export function containerState(state: string): string {
@@ -56,8 +69,14 @@ export function recoverySource(source: string): string {
 export function recoveryMessage(message: string): string {
   if (messages[message]) return messages[message]
   if (message.startsWith('Value error, ')) return recoveryMessage(message.slice(13))
-  if (message.startsWith('Retry limit reached: ')) return `已达重试上限：${recoveryMessage(message.slice(21))}`
+  if (message.startsWith('Retry limit reached: ')) return `已达重试上限，已跳过：${recoveryMessage(message.slice(21))}`
   if (message.startsWith('Waiting for: ')) return `正在等待：${message.slice(13)}`
+  if (message.startsWith('Readiness timed out; continuing queue: ')) return `就绪检查超时，已跳过：${recoveryMessage(message.slice('Readiness timed out; continuing queue: '.length))}`
+  if (message.startsWith('Waiting for Docker health: ')) {
+    const status = message.slice('Waiting for Docker health: '.length)
+    return `等待 Docker 健康检查：${({ starting: '检查中', unhealthy: '不健康' } as Record<string, string>)[status] ?? status}`
+  }
+  if (message.startsWith('Waiting for HTTP successes: ')) return `等待 HTTP 检查连续成功：${message.slice('Waiting for HTTP successes: '.length)}`
   if (message.startsWith('Invalid recovery labels: ')) return `恢复标签无效：${message.slice(25)}`
   if (message.startsWith('Docker recovery evidence is unavailable or inconsistent for ')) return `无法核对容器的停止状态，恢复已暂停：${message.slice('Docker recovery evidence is unavailable or inconsistent for '.length)}`
   const patterns: Array<[RegExp, (match: RegExpMatchArray) => string]> = [

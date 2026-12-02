@@ -15,12 +15,24 @@ import logging
 from pathlib import Path
 import sqlite3
 import time
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from docker_monitor.recovery_host import HostRecoveryEvidence
 
 logger = logging.getLogger(__name__)
 PREFIX = "dockmon.recovery."
+MAX_READINESS_WAIT = 300
+
+
+def _legacy_timeout(value):
+    """Cap previously supported stored/label values without hiding invalid input."""
+    try:
+        if MAX_READINESS_WAIT < float(value) <= 3600:
+            return MAX_READINESS_WAIT
+    except (TypeError, ValueError):
+        pass
+    return value
 
 
 class Rule(BaseModel):
@@ -28,8 +40,10 @@ class Rule(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     order: int = Field(500, ge=0, le=100000)
     after: list[str] = Field(default_factory=list, max_length=100)
-    timeout: float = Field(120, ge=1, le=3600)
+    timeout: float = Field(MAX_READINESS_WAIT, ge=1, le=MAX_READINESS_WAIT)
     settle: float = Field(3, ge=0, le=300)
+    # Preserve existing rules; explicit choices never fall back to uptime alone.
+    readiness: Literal["auto", "docker", "http"] = "auto"
 
     @model_validator(mode="after")
     def validate_dependencies(self):
@@ -97,6 +111,10 @@ class ContainerView:
     auto_remove: bool = False
     stop_signal: str = "15"
     manual_stopped: bool | None = None
+    has_healthcheck: bool = False
+    http_configured: bool = False
+    http_ready: bool = False
+    http_reason: str = "HTTP checker unavailable"
 
     @classmethod
     def from_attrs(cls, attrs):
@@ -107,11 +125,13 @@ class ContainerView:
         except (ValueError, OverflowError):
             started = 0
         host = attrs.get("HostConfig", {})
+        healthcheck = (attrs.get("Config", {}).get("Healthcheck") or {}).get("Test") or []
         return cls(attrs["Id"], attrs["Name"].lstrip("/"), state["Status"],
                    host.get("RestartPolicy", {}).get("Name") or "no",
                    attrs.get("Config", {}).get("Labels") or {},
                    state.get("Health", {}).get("Status"), started,
-                   host.get("AutoRemove", False), attrs.get("Config", {}).get("StopSignal") or "15")
+                   host.get("AutoRemove", False), attrs.get("Config", {}).get("StopSignal") or "15",
+                   has_healthcheck=bool(healthcheck and healthcheck[0] != "NONE"))
 
 
 class RecoveryStore:
@@ -154,8 +174,9 @@ class RecoveryStore:
 
 
 class DockerRecoveryAdapter:
-    def __init__(self, client, evidence=None):
+    def __init__(self, client, evidence=None, monitor=None, host_id=None):
         self.client, self.evidence = client, evidence
+        self.monitor, self.host_id = monitor, host_id
 
     def _view(self, attrs):
         view = ContainerView.from_attrs(attrs)
@@ -170,7 +191,11 @@ class DockerRecoveryAdapter:
             if self.evidence:
                 self.evidence.configure(info)
             return [self._view(c.attrs) for c in self.client.containers.list(all=True)]
-        return await asyncio.to_thread(fetch)
+        views = await asyncio.to_thread(fetch)
+        checker = getattr(self.monitor, "http_health_checker", None)
+        if checker is not None:
+            await checker.recovery_health.snapshot(self.host_id, views)
+        return views
 
     async def events(self, since, until):
         # A bounded replay also recovers events produced while DockMon was down.
@@ -192,7 +217,12 @@ class OrderedRecovery:
         self.config, self.store, self.adapter = config, store, adapter
         self.clock = clock
         self.data = store.load()
-        self.settings = RecoverySettings.model_validate(self.data.get("settings", {}))
+        stored_settings = self.data.get("settings", {})
+        self.settings = RecoverySettings.model_validate({**stored_settings, "rules": [
+            {**rule, "timeout": _legacy_timeout(rule.get("timeout", MAX_READINESS_WAIT))}
+            for rule in stored_settings.get("rules", [])]})
+        if "settings" in self.data:
+            self.data["settings"] = self.settings.model_dump()
         self.current: dict[str, ContainerView] = {}
         self.new_boot = self.data["boot"] != boot_id
         if self.new_boot:
@@ -222,11 +252,12 @@ class OrderedRecovery:
         default_order = settings.default_order if settings.default_order is not None else self.config.default_order
         rule = rule or Rule(name=c.name, order=default_order)
         values = rule.model_dump()
-        for key in ("order", "timeout", "settle"):
+        for key in ("order", "timeout", "settle", "readiness"):
             if PREFIX + key in c.labels:
                 values[key] = c.labels[PREFIX + key]
         if PREFIX + "after" in c.labels:
             values["after"] = [x.strip() for x in c.labels[PREFIX + "after"].split(",") if x.strip()]
+        values["timeout"] = _legacy_timeout(values["timeout"])
         return Rule.model_validate(values)
 
     def rule(self, c, settings=None):
@@ -244,7 +275,7 @@ class OrderedRecovery:
             source = "Default"
             if any(r.name == name for r in self.config.rules):
                 source = "Config file"
-            if any(PREFIX + key in c.labels for key in ("order", "after", "timeout", "settle")):
+            if any(PREFIX + key in c.labels for key in ("order", "after", "timeout", "settle", "readiness")):
                 source = "Container labels"
             inherited, effective, error = None, None, ""
             try:
@@ -258,6 +289,9 @@ class OrderedRecovery:
             entries.append({"name": name, "rule": effective, "inherited_rule": inherited,
                             "source": "DockMon" if name in overrides else source,
                             "inherited_source": source, "present": name in containers,
+                            "docker_healthcheck": c.has_healthcheck or c.health is not None,
+                            "http_configured": c.http_configured,
+                            "http_reason": c.http_reason,
                             "uses_default_order": PREFIX + "order" not in c.labels and not any(r.name == name for r in self.config.rules),
                             "editable": not self.excluded(c) and c.policy == "no", "error": error})
         entries.sort(key=lambda e: (e["rule"]["order"] if e["rule"] else self.config.default_order, e["name"]))
@@ -270,7 +304,7 @@ class OrderedRecovery:
             marker = Path(self.config.shutdown_marker) if self.config.shutdown_marker else None
             if self.frozen or (marker and marker.exists() and marker.read_text().strip() == self.boot_id):
                 raise RecoveryConflict("Recovery is frozen for host shutdown. Save after the host is available.")
-            if self.active:
+            if self.active and getattr(self.adapter, "current_time", self.clock()) < self.active[1]:
                 raise RecoveryConflict("A container is starting. Wait for its readiness check before saving.")
             current = {c.id: c for c in await self.adapter.snapshot()}
             containers = {c.name: c for c in current.values()}
@@ -361,8 +395,20 @@ class OrderedRecovery:
                 row["quiet_until"] = now + self.config.event_grace
 
     def _ready(self, c, rule, now):
-        return (c.status == "running" and now - c.started >= rule.settle
-                and c.health in (None, "healthy"))
+        return not self._readiness_reason(c, rule, now)
+
+    def _readiness_reason(self, c, rule, now):
+        if c.status != "running":
+            return "Waiting for running container"
+        if now - c.started < rule.settle:
+            return "Waiting for minimum uptime"
+        if rule.readiness == "http":
+            return "" if c.http_ready else c.http_reason
+        if rule.readiness == "docker" and c.health is None:
+            return "Docker HEALTHCHECK is not configured"
+        if c.health not in (None, "healthy"):
+            return "Waiting for Docker health: " + c.health
+        return ""
 
     async def tick(self):
         async with self._lock:
@@ -420,9 +466,6 @@ class OrderedRecovery:
                     # A native start may have happened while event replay was
                     # unavailable. A verified running container is safe to adopt.
                     row.update(wanted=True, attempts=0, next_attempt=0, error="")
-                if c.status == "running" and now >= row["quiet_until"]:
-                    if now - c.started >= 60 and c.health in (None, "healthy"):
-                        row.update(attempts=0, error="")
                 if (self._first_observation and not self.new_boot and c.status == "exited"
                         and previous_status != "exited" and row["wanted"]):
                     # If DockMon missed the stop entirely, an old running record
@@ -442,13 +485,40 @@ class OrderedRecovery:
                 except ValueError as exc:
                     errors[cid] = "Invalid recovery labels: " + str(exc)
             self.error = ""
+            for cid, rule in rules.items():
+                c, row = current[cid], states[cid]
+                if now >= row["quiet_until"] and now - c.started >= 60 and self._ready(c, rule, now):
+                    row.update(attempts=0, error="")
             if self.active:
                 cid, deadline = self.active
                 c, row = current.get(cid), states.get(cid)
-                if not c or not row or not row["wanted"] or cid not in rules:
+                if c and cid in rules and c.status not in ("exited", "created"):
+                    # Also cap waits restored from versions that allowed >300s.
+                    deadline = min(deadline, (c.started if c.started > 0 else now) + rules[cid].timeout)
+                    self.active = (cid, deadline)
+                if (not c or not row or not row["wanted"] or cid not in rules
+                        or self.excluded(c) or c.policy != "no"):
                     self.active = None
                 elif self._ready(c, rules[cid], now):
+                    row["error"] = ""
                     self.active = None
+                elif c.status != "running" and row["attempts"] >= self.config.max_attempts:
+                    row["error"] = row["error"] or "Exited before becoming ready"
+                    self.active = None
+                elif now >= deadline and c.status not in ("exited", "created"):
+                    row["error"] = "Readiness timed out; continuing queue: " + self._readiness_reason(c, rules[cid], now)
+                    self.active = None
+                elif rules[cid].readiness != "auto":
+                    reason = (row["error"] if c.status != "running" else "") or self._readiness_reason(c, rules[cid], now)
+                    errors[cid] = reason
+                    if c.status in ("exited", "created"):
+                        if not row.get("readiness_failed"):
+                            row.update(readiness_failed=True, next_attempt=now + self.config.retry_delay)
+                        # Keep the gate while retrying this container only.
+                    else:
+                        self._render(current, rules, errors, now)
+                        self._persist()
+                        return
                 elif c.status != "running" or now >= deadline:
                     row.update(error="Exited or readiness timed out", next_attempt=now + self.config.retry_delay)
                     self.active = None
@@ -459,6 +529,8 @@ class OrderedRecovery:
 
             names = {c.name: c for c in current.values()}
             for cid in sorted(rules, key=lambda k: (rules[k].order, current[k].name)):
+                if self.active and cid != self.active[0]:
+                    continue
                 c, row, rule = current[cid], states[cid], rules[cid]
                 if self.excluded(c) or c.policy != "no" or not row["wanted"]:
                     continue
@@ -474,6 +546,7 @@ class OrderedRecovery:
                     continue
                 # Re-inspect immediately before starting. A concurrent deletion
                 # or recreation never causes us to start a different container.
+                attempt_counted = False
                 try:
                     fresh = await self.adapter.inspect(cid)
                     if fresh.manual_stopped is True:
@@ -482,16 +555,23 @@ class OrderedRecovery:
                     if fresh.status not in ("exited", "created") or fresh.policy != "no":
                         continue
                     row["attempts"] += 1
+                    attempt_counted = True
                     row["error"] = ""
+                    row["readiness_failed"] = False
                     self.active = (cid, now + rule.timeout)
                     row["automatic_start_pending"] = True
                     self._persist()
                     await self.adapter.start(cid)
                     logger.info("Ordered recovery started %s (order=%s, attempt=%s)", c.name, rule.order, row["attempts"])
                 except Exception as exc:
-                    self.active = None
+                    # Failed pre-start inspection must not create an unbounded
+                    # retry loop that holds every later container indefinitely.
+                    if not attempt_counted:
+                        row["attempts"] += 1
+                    self.active = ((cid, now + rule.timeout)
+                                   if rule.readiness != "auto" and row["attempts"] < self.config.max_attempts else None)
                     row["automatic_start_pending"] = False
-                    row.update(error=str(exc), next_attempt=now + self.config.retry_delay)
+                    row.update(error=str(exc), readiness_failed=True, next_attempt=now + self.config.retry_delay)
                     logger.warning("Ordered recovery could not start %s: %s", c.name, exc)
                 # At most one automatic start per tick, including failures.
                 break
@@ -512,11 +592,15 @@ class OrderedRecovery:
             elif row["attempts"] >= self.config.max_attempts and c.status != "running":
                 reason = "Retry limit reached: " + reason
             elif not reason and c.status == "running":
-                reason = "Running"
+                reason = self._readiness_reason(c, rules[cid], now) if cid in rules else ""
+                reason = reason or "Running"
             self.rows.append({"id": cid[:12], "name": c.name, "status": c.status,
                 "order": rules[cid].order if cid in rules else None,
                 "after": rules[cid].after if cid in rules else [], "wanted": row["wanted"],
                 "attempts": row["attempts"], "reason": reason,
+                "readiness": rules[cid].readiness if cid in rules else "auto",
+                "skipped": (row["error"].startswith("Readiness timed out; continuing queue: ")
+                            or (row["attempts"] >= self.config.max_attempts and c.status != "running")),
                 "active": bool(self.active and self.active[0] == cid)})
 
     async def run(self):
@@ -590,7 +674,7 @@ class RecoveryService:
                 checks.append({"id": key, "title": title, "ok": True, "detail": ""})
             except Exception as exc:
                 checks.append({"id": key, "title": title, "ok": False, "detail": str(exc)})
-        adapter = DockerRecoveryAdapter(client, evidence) if client else None
+        adapter = DockerRecoveryAdapter(client, evidence, self.monitor, host_id) if client else None
         try:
             if adapter is None:
                 raise ValueError("Local Docker host is disconnected")
@@ -603,7 +687,7 @@ class RecoveryService:
 
     async def _preview(self, host_id):
         client = self._client(host_id)
-        ctl = OrderedRecovery(RecoveryConfig(), self.store, DockerRecoveryAdapter(client),
+        ctl = OrderedRecovery(RecoveryConfig(), self.store, DockerRecoveryAdapter(client, monitor=self.monitor, host_id=host_id),
                               self.store.load().get("boot", ""))
         ctl.active = None
         ctl.current = {c.id: c for c in await ctl.adapter.snapshot()}
@@ -673,12 +757,24 @@ class RecoveryService:
     def owns_host(self, host_id):
         return self.control["enabled"] and self.control["host_id"] == host_id
 
+    def uses_http_readiness(self, host_id, short_id):
+        if not self.owns_host(host_id) or self.controller is None:
+            return False
+        for c in self.controller.current.values():
+            if c.id.startswith(short_id):
+                try:
+                    return self.controller.rule(c).readiness == "http"
+                except ValueError:
+                    return False
+        return False
+
     def is_recovering(self, host_id):
         if not self.owns_host(host_id):
             return False
         ctl = self.controller
         return ctl is None or bool(ctl.error or ctl.active or not ctl.rows or any(
             r["wanted"] and r["status"] in ("exited", "created")
+            and not r.get("skipped", False)
             and r["reason"] not in ("Excluded", "Native restart policy; outside ordered recovery")
             for r in ctl.rows))
 

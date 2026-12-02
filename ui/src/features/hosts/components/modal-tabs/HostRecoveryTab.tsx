@@ -8,7 +8,9 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
 import { RecoveryDependencySelect } from './RecoveryDependencySelect'
-import { recoveryMessage, recoverySource, containerState } from './recoveryText'
+import { recoveryMessage, recoverySource, containerState, readinessLabel } from './recoveryText'
+
+type Readiness = 'auto' | 'docker' | 'http'
 
 interface Rule {
   name: string
@@ -16,6 +18,7 @@ interface Rule {
   after: string[]
   timeout: number
   settle: number
+  readiness: Readiness
 }
 
 interface RuleEntry {
@@ -28,6 +31,9 @@ interface RuleEntry {
   present: boolean
   editable: boolean
   error: string
+  docker_healthcheck: boolean
+  http_configured: boolean
+  http_reason: string
 }
 
 interface Settings {
@@ -47,6 +53,7 @@ interface RecoveryStatus {
   rows: Array<{
     id: string; name: string; status: string; order: number | null
     after: string[]; wanted: boolean; attempts: number; reason: string; active: boolean
+    readiness: Readiness; skipped: boolean
   }>
 }
 
@@ -56,6 +63,7 @@ interface DraftEntry extends RuleEntry {
   after: string[]
   timeout: string
   settle: string
+  readiness: Readiness
 }
 
 interface Draft {
@@ -66,11 +74,11 @@ interface Draft {
 }
 
 function ruleFields(rule: Rule) {
-  return { order: String(rule.order), after: [...rule.after], timeout: String(rule.timeout), settle: String(rule.settle) }
+  return { order: String(rule.order), after: [...rule.after], timeout: String(rule.timeout), settle: String(rule.settle), readiness: rule.readiness ?? 'auto' }
 }
 
 function inheritedRule(entry: RuleEntry, defaultOrder: number): Rule {
-  const rule = entry.inherited_rule ?? { name: entry.name, order: defaultOrder, after: [], timeout: 120, settle: 3 }
+  const rule = entry.inherited_rule ?? { name: entry.name, order: defaultOrder, after: [], timeout: 300, settle: 3, readiness: 'auto' }
   return entry.uses_default_order ? { ...rule, order: defaultOrder } : rule
 }
 
@@ -98,6 +106,7 @@ function settingsPayload(draft: Draft): Settings {
       after: [...entry.after],
       timeout: Number(entry.timeout),
       settle: Number(entry.settle),
+      readiness: entry.readiness,
     })),
   }
 }
@@ -166,7 +175,7 @@ function RecoveryPanel({ hostId }: { hostId: string }) {
     save.reset()
     setNotice('')
   }
-  const changeEntry = (name: string, changes: Partial<Pick<DraftEntry, 'order' | 'after' | 'timeout' | 'settle'>>) => {
+  const changeEntry = (name: string, changes: Partial<Pick<DraftEntry, 'order' | 'after' | 'timeout' | 'settle' | 'readiness'>>) => {
     setDraft(previous => previous && {
       ...previous,
       entries: previous.entries.map(entry => entry.name === name ? { ...entry, custom: true, ...changes } : entry),
@@ -205,7 +214,7 @@ function RecoveryPanel({ hostId }: { hostId: string }) {
           <Badge variant="outline">实验性功能</Badge>
         </div>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          自动启动时逐个拉起容器，等待就绪后再启动下一个。顺序值越小越先启动，相同值按容器名称排序。新容器的默认顺序值为 {defaultOrder}。
+          自动启动时逐个拉起容器，等待就绪；超时或启动重试耗尽后继续处理后续容器。顺序值越小越先启动，相同值按容器名称排序。新容器的默认顺序值为 {defaultOrder}。
         </p>
       </div>
       {!draft && canManage && configuration && <Button onClick={edit} disabled={data.frozen || activation.isPending}>
@@ -293,7 +302,7 @@ function RecoveryPanel({ hostId }: { hostId: string }) {
               onChange={after => changeEntry(entry.name, { after })} />
           </div>
           <label className="space-y-1 text-xs text-muted-foreground">就绪超时（秒）
-            <Input aria-label={`${entry.name} 就绪超时`} type="number" min={1} max={3600} step="any" required
+            <Input aria-label={`${entry.name} 就绪超时`} type="number" min={1} max={300} step="any" required
               value={entry.timeout} onChange={event => changeEntry(entry.name, { timeout: event.target.value })} />
           </label>
           <label className="space-y-1 text-xs text-muted-foreground">最短运行时长（秒）
@@ -301,10 +310,38 @@ function RecoveryPanel({ hostId }: { hostId: string }) {
               value={entry.settle} onChange={event => changeEntry(entry.name, { settle: event.target.value })} />
           </label>
         </div>
+        <div className="space-y-2 border-t border-border pt-3">
+          <label className="block max-w-sm space-y-1 text-xs text-muted-foreground">
+            <span>就绪检查方式</span>
+            <select aria-label={`${entry.name} 就绪检查方式`} value={entry.readiness}
+              onChange={event => changeEntry(entry.name, { readiness: event.target.value as Readiness })}
+              className="h-9 w-full rounded-lg border border-border bg-surface-2 px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50">
+              <option value="docker">Docker 原生健康检查</option>
+              <option value="http">DockMon HTTP 健康检查</option>
+              <option value="auto">兼容模式（保留原有判定）</option>
+            </select>
+          </label>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {entry.readiness === 'http'
+              ? '使用此容器“健康检查”中已启用、由 DockMon 执行的 HTTP 检查，沿用地址、间隔和连续成功次数。本次启动后检查通过，且达到最短运行时长，即可继续；未通过则等待至就绪超时。'
+              : entry.readiness === 'docker'
+                ? '需要配置 Docker HEALTHCHECK；状态达到 healthy，且满足最短运行时长，即可继续；未通过则等待至就绪超时。'
+                : '保留已有规则：有 Docker 健康检查时等待 healthy，没有时仅等待最短运行时长。超时后可继续启动无依赖的容器。'}
+          </p>
+          {entry.present && entry.readiness === 'docker' && !entry.docker_healthcheck && <p className="text-xs text-amber-400">
+            此容器尚未配置 Docker HEALTHCHECK，启动后会等待至就绪超时再跳过。请先在容器配置中添加，或改用 HTTP 检查。
+          </p>}
+          {entry.present && entry.readiness === 'http' && !entry.http_configured && <p className="text-xs text-amber-400">
+            {recoveryMessage(entry.http_reason || 'HTTP check missing or disabled')} 请到此容器的“健康检查”页面配置并启用，检查位置选择 DockMon。
+          </p>}
+          {entry.readiness !== 'auto' && <p className="text-xs text-muted-foreground">
+            就绪等待默认及最长为 300 秒，可设置更短时间。超时后跳过当前容器，继续后续队列，不会重启运行中的容器。启动重试耗尽后也会跳过；显式依赖该容器的服务仍需等待其就绪。
+          </p>}
+        </div>
       </fieldset>)}
       {draft.entries.length === 0 && <p className="text-sm text-muted-foreground">尚未发现容器，仍可保存默认启动顺序。</p>}
       <div className="sticky bottom-0 space-y-3 border-t border-border bg-surface py-4">
-        <p className="text-xs text-muted-foreground">容器须达到最短运行时长；如配置了 Docker 健康检查，还须通过检查才算就绪。</p>
+        <p className="text-xs text-muted-foreground">检查通过后继续启动；超时或重试耗尽后跳过。依赖容器仍须按它自身选择的检查方式达到就绪。</p>
         {active && <p role="status" className="text-sm text-amber-400">有容器正在启动，请等待就绪检查结束后再保存。</p>}
         {save.error && <p role="alert" className="text-sm text-red-400">{errorMessage(save.error)}</p>}
         <div className="flex flex-wrap gap-2">
@@ -318,7 +355,7 @@ function RecoveryPanel({ hostId }: { hostId: string }) {
       {!canManage && <p className="text-sm text-muted-foreground">编辑恢复规则需要主机管理权限。</p>}
       <div className="overflow-x-auto rounded-xl border border-border"><table className="w-full text-left text-sm">
         <thead className="bg-surface-2"><tr className="border-b border-border">
-          {['顺序', '容器', '状态', '自动恢复', '等待容器', '规则来源', '重试次数', '当前处理'].map(heading =>
+          {['顺序', '容器', '状态', '自动恢复', '就绪检查', '等待容器', '规则来源', '重试次数', '当前处理'].map(heading =>
             <th key={heading} className="whitespace-nowrap px-3 py-3 font-medium">{heading}</th>)}
         </tr></thead>
         <tbody>{data.rows.map(row => <tr key={row.id} className="border-b border-border last:border-0">
@@ -326,10 +363,11 @@ function RecoveryPanel({ hostId }: { hostId: string }) {
           <td className="px-3 py-3 font-medium">{row.name}</td>
           <td className="px-3 py-3">{containerState(row.status)}</td>
           <td className="px-3 py-3">{data.enabled ? row.wanted ? '是' : '否' : '未启用'}</td>
+          <td className="whitespace-nowrap px-3 py-3">{readinessLabel(row.readiness)}</td>
           <td className="px-3 py-3">{row.after.join(', ') || '—'}</td>
           <td className="px-3 py-3"><Badge variant="outline">{recoverySource(configuration?.entries.find(entry => entry.name === row.name)?.source ?? '—')}</Badge></td>
           <td className="px-3 py-3">{row.attempts}</td>
-          <td className="px-3 py-3 text-muted-foreground">{row.active ? '正在等待就绪' : recoveryMessage(row.reason || 'Queued for recovery')}</td>
+          <td className={`px-3 py-3 ${row.skipped ? 'text-amber-400' : 'text-muted-foreground'}`}>{recoveryMessage(row.reason || (row.active ? 'Waiting for running container' : 'Queued for recovery'))}</td>
         </tr>)}</tbody>
       </table></div>
       {data.rows.length === 0 && <p className="text-sm text-muted-foreground">正在等待发现容器。</p>}
