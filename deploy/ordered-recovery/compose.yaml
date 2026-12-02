@@ -1,0 +1,25 @@
+# Uses only the upstream deployment mounts, including its two optional host mounts.
+# Configure and enable recovery in Hosts → Host details → Recovery after deployment.
+services:
+  dockmon:
+    image: julienzeng/dockmon:ordered-recovery
+    container_name: dockmon
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "8001:443"
+    environment:
+      TZ: Asia/Shanghai
+      PYTHONPATH: /app/backend
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /proc:/host/proc:ro
+      - /:/hostfs:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

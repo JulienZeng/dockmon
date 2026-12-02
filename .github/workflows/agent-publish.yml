@@ -1,22 +1,19 @@
 name: Build and Publish Agent
 
+# Agent builds are temporarily disabled while this fork ships DockMon only.
+# Re-enable the job conditions and automatic triggers when Agent support is needed.
 on:
-  push:
-    tags:
-      - 'agent-v*'  # Agent releases use agent-v* pattern (e.g., agent-v1.0.0)
-  release:
-    types: [published]  # Needed for upload-release-assets job (filtered by agent-v* tag)
   workflow_dispatch:
 
 env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}-agent
+  REGISTRY: docker.io
+  IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/dockmon-agent
 
 jobs:
   # Build standalone binaries for systemd/bare-metal deployment
   # Go has native cross-compilation - no QEMU needed
   build-binaries:
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'agent-v')
+    if: ${{ false }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -89,7 +86,7 @@ jobs:
 
   # Build Docker images using native runners (QEMU only for arm/v7)
   build-docker:
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'agent-v')
+    if: ${{ false }}
     strategy:
       matrix:
         include:
@@ -105,7 +102,6 @@ jobs:
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
-      packages: write
 
     steps:
       - name: Checkout repository
@@ -125,8 +121,8 @@ jobs:
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Get version
         id: version
@@ -195,19 +191,18 @@ jobs:
   # Create multi-arch manifests
   manifest:
     needs: build-docker
-    if: github.event_name != 'pull_request'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
 
     steps:
       - name: Log into registry ${{ env.REGISTRY }}
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Get version info
         id: version
@@ -280,7 +275,7 @@ jobs:
   # Upload binaries and checksums to GitHub Release
   # Triggers on release publish for agent-v* releases
   upload-release-assets:
-    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'agent-v')
+    if: ${{ false }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

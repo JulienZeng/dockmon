@@ -21,6 +21,7 @@ from database import ContainerHttpHealthCheck
 from event_bus import Event, EventType, get_event_bus
 from utils.url_validation import is_ssrf_target
 from utils.keys import make_composite_key
+from docker_monitor.recovery_health import RecoveryHttpHealth
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ class HttpHealthChecker:
         self.db = db
         self.running = False
         self.check_tasks: Dict[str, asyncio.Task] = {}
+        self.recovery_health = RecoveryHttpHealth(monitor)
 
         # Track auto-restart attempts to detect restart loops (10-minute window safety net)
         # Format: {container_id: [(timestamp1, timestamp2, ...), ...]}
@@ -125,6 +127,7 @@ class HttpHealthChecker:
             self.restart_history.pop(container_id, None)
             self.restart_episode_attempts.pop(container_id, None)  # v2.0.2+
             self.last_restart_time.pop(container_id, None)  # v2.0.2+
+            self.recovery_health.results.pop(container_id, None)
 
         # Start new checks
         for container_id in enabled_check_ids - current_check_ids:
@@ -152,6 +155,8 @@ class HttpHealthChecker:
                         config_data = {
                             'container_id': config.container_id,
                             'host_id': config.host_id,
+                            'enabled': config.enabled,
+                            'check_from': config.check_from,
                             'url': config.url,
                             'method': config.method,
                             'expected_status_codes': config.expected_status_codes,
@@ -198,6 +203,7 @@ class HttpHealthChecker:
     async def _perform_check(self, config: dict):
         """Perform a single HTTP health check"""
         container_id = config['container_id']
+        probe = await self.recovery_health.begin(config)
         start_time = time.time()
 
         # Create a dedicated client for this check with proper SSL settings
@@ -301,25 +307,27 @@ class HttpHealthChecker:
 
                 # Check status code
                 is_healthy = response.status_code in expected_codes
+                self.recovery_health.record(config, probe, is_healthy)
 
                 # Update state
                 await self._update_check_state(
                     config,
                     is_healthy=is_healthy,
                     response_time_ms=response_time_ms,
-                    error_message=None if is_healthy else f"Status {response.status_code}"
+                    error_message=None if is_healthy else f"状态 {response.status_code}"
                 )
 
             except (httpx.TimeoutException, httpx.ConnectError, Exception) as e:
+                self.recovery_health.record(config, probe, False)
                 response_time_ms = int((time.time() - start_time) * 1000)
 
                 # Generate appropriate error message based on exception type
                 if isinstance(e, httpx.TimeoutException):
-                    error_message = f"Timeout after {config['timeout_seconds']}s"
+                    error_message = f"{config['timeout_seconds']}s 后超时"
                 elif isinstance(e, httpx.ConnectError):
-                    error_message = f"Connection failed: {str(e)[:100]}"
+                    error_message = f"连接时失败: {str(e)[:100]}"
                 else:
-                    error_message = f"Error: {str(e)[:100]}"
+                    error_message = f"错误: {str(e)[:100]}"
 
                 await self._update_check_state(
                     config,
@@ -494,6 +502,12 @@ class HttpHealthChecker:
             container_id: Composite container ID (host_id:short_id)
             event_data: Health check event data including retry configuration
         """
+        recovery = getattr(self.monitor, "ordered_recovery", None)
+        if recovery is not None and recovery.owns_host(host_id) is True:
+            # This opt-in host has one automatic lifecycle owner. HTTP checks
+            # still report health/alerts; process exits use the ordered queue.
+            logger.debug("HTTP auto-restart suppressed on ordered-recovery host %s", host_id)
+            return
         try:
             # Extract configuration from event_data
             max_attempts = event_data.get('max_restart_attempts', 3)

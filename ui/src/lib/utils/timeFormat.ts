@@ -28,12 +28,12 @@ export function formatDateTime(
     dateStyle?: 'short' | 'medium' | 'long'
   } = {}
 ): string {
-  const { includeDate = true, includeSeconds = false, dateStyle = 'short' } = options
+  const { includeDate = true, includeSeconds = false, dateStyle = 'long' } = options
 
   const d = date instanceof Date ? date : new Date(date)
 
   if (isNaN(d.getTime())) {
-    return 'Invalid date'
+    return '无效的时间格式'
   }
 
   const hour12 = timeFormat === '12h'
@@ -43,7 +43,7 @@ export function formatDateTime(
 
   if (includeDate) {
     // Full date and time
-    return d.toLocaleString(undefined, {
+    return d.toLocaleString('zh-CN', {
       year: dateStyle === 'short' ? '2-digit' : 'numeric',
       month: monthFormats[dateStyle],
       day: 'numeric',
@@ -54,7 +54,7 @@ export function formatDateTime(
     })
   } else {
     // Time only
-    return d.toLocaleTimeString(undefined, {
+    return d.toLocaleTimeString('zh-CN', {
       hour: 'numeric',
       minute: '2-digit',
       second: includeSeconds ? '2-digit' : undefined,

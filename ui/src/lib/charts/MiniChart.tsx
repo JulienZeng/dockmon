@@ -258,7 +258,7 @@ function MiniChartInner({
 
           for (const tick of ticksWithNow) {
             const secondsAgo = totalSeconds - tick
-            const label = secondsAgo === 0 ? 'now' : formatRelativeTime(secondsAgo)
+            const label = secondsAgo === 0 ? '刚刚' : formatRelativeTime(secondsAgo)
 
             if (!seenLabels.has(label)) {
               uniqueTicks.push(tick)
@@ -272,7 +272,7 @@ function MiniChartInner({
           const maxVal = Math.max(...vals)
           return vals.map((v: number) => {
             const secondsAgo = maxVal - v
-            return secondsAgo === 0 ? 'now' : formatRelativeTime(secondsAgo)
+            return secondsAgo === 0 ? '刚刚' : formatRelativeTime(secondsAgo)
           })
         },
         }),
@@ -388,11 +388,11 @@ function MiniChartInner({
     series: [
       {
         // X-axis data series
-        label: 'Time',
+        label: '时间',
       },
       {
         // Y-axis data series
-        label: label || 'Value',
+        label: label || '数值',
         stroke: CHART_COLORS[color],
         width: 2,
         // Render gaps at null values (for downtime / missing data in historical views)
@@ -449,7 +449,7 @@ function MiniChartInner({
           } else {
             const maxXVal = u.data[0]?.[u.data[0].length - 1] ?? 0
             const secondsAgo = maxXVal - xVal
-            timeLabel = secondsAgo === 0 ? 'now' : `${formatRelativeTime(secondsAgo)} ago`
+            timeLabel = secondsAgo === 0 ? '刚刚' : `${formatRelativeTime(secondsAgo)} 之前`
           }
 
           let valueLabel: string | string[]

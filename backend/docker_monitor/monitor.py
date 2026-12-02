@@ -350,6 +350,8 @@ class DockerMonitor:
         self.periodic_jobs.monitor = self  # Set monitor reference for auto-resolve
 
         self._load_persistent_config()  # Load saved hosts and configs
+        from docker_monitor.ordered_recovery import RecoveryService
+        self.ordered_recovery = RecoveryService(self)
 
     def add_host(self, config: DockerHostConfig, existing_id: str = None, skip_db_save: bool = False, suppress_event_loop_errors: bool = False) -> DockerHost:
         """Add a new Docker host to monitor"""
@@ -1482,6 +1484,7 @@ class DockerMonitor:
 
     async def stop_container(self, host_id: str, container_id: str) -> bool:
         """Stop a specific container"""
+        await self.ordered_recovery.manual_stop(host_id, container_id)
         return await self.operations.stop_container(host_id, container_id)
 
     async def start_container(self, host_id: str, container_id: str) -> bool:
@@ -1490,6 +1493,7 @@ class DockerMonitor:
 
     async def kill_container(self, host_id: str, container_id: str) -> bool:
         """Kill a specific container (SIGKILL)"""
+        await self.ordered_recovery.manual_stop(host_id, container_id)
         return await self.operations.kill_container(host_id, container_id)
 
     async def rename_container(self, host_id: str, container_id: str, new_name: str) -> bool:
@@ -1498,10 +1502,13 @@ class DockerMonitor:
 
     async def delete_container(self, host_id: str, container_id: str, container_name: str, remove_volumes: bool = False) -> dict:
         """Delete a specific container"""
+        await self.ordered_recovery.manual_stop(host_id, container_id)
         return await self.operations.delete_container(host_id, container_id, container_name, remove_volumes)
 
     def toggle_auto_restart(self, host_id: str, container_id: str, container_name: str, enabled: bool):
         """Toggle auto-restart for a container"""
+        if self.ordered_recovery.owns_host(host_id):
+            raise HTTPException(status_code=409, detail="Ordered recovery owns automatic starts on this host. Use recovery rules/labels; manual Stop and Start remain available.")
         return self.state_manager.toggle_auto_restart(host_id, container_id, container_name, enabled)
 
     def set_container_desired_state(self, host_id: str, container_id: str, container_name: str, desired_state: str, web_ui_url: str = None):
@@ -1671,7 +1678,7 @@ class DockerMonitor:
                     task.add_done_callback(_handle_task_exception)
 
             # Event-driven auto-restart: Check if container needs auto-restart on 'die' events
-            if action == 'die':
+            if action == 'die' and not self.ordered_recovery.owns_host(host_id):
                 # Skip backup containers (created during updates with -dockmon-backup- suffix)
                 if '-dockmon-backup-' in container_name:
                     logger.debug(f"Skipping auto-restart for {container_name} - backup container")
@@ -1873,6 +1880,8 @@ class DockerMonitor:
                 # This catches containers that need restart if 'die' event was missed
                 for container in containers:
                     # Skip backup containers (created during updates with -dockmon-backup- suffix)
+                    if self.ordered_recovery.owns_host(container.host_id):
+                        continue
                     if '-dockmon-backup-' in container.name:
                         continue
 
@@ -2082,6 +2091,8 @@ class DockerMonitor:
 
     async def auto_restart_container(self, container: Container):
         """Attempt to auto-restart a container"""
+        if self.ordered_recovery.owns_host(container.host_id):
+            return
         container_id = container.short_id
         # Use host_id:container_id as key to prevent collisions between hosts
         container_key = make_composite_key(container.host_id, container_id)

@@ -5,6 +5,8 @@ Provides endpoints for managing custom user groups.
 Groups are organizational units that users can be assigned to.
 Admin-only endpoints for CRUD operations on groups and membership.
 """
+import re
+
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -215,21 +217,21 @@ def _get_username_by_id(session, user_id: int) -> Optional[str]:
 def _validate_group_name(name: str) -> str:
     """Validate and sanitize group name. Returns sanitized name or raises HTTPException."""
     if not name or not name.strip():
-        raise HTTPException(status_code=400, detail="Group name cannot be empty")
+        raise HTTPException(status_code=400, detail="用户组名称不能为空")
 
     sanitized = name.strip()
 
     if len(sanitized) > MAX_GROUP_NAME_LENGTH:
         raise HTTPException(
             status_code=400,
-            detail=f"Group name cannot exceed {MAX_GROUP_NAME_LENGTH} characters"
+            detail=f"用户组名称不能超过 {MAX_GROUP_NAME_LENGTH} 个字符"
         )
 
-    # Restrict to printable ASCII to prevent homoglyph attacks
-    if not all(32 <= ord(c) <= 126 for c in sanitized):
+    # Preserve printable ASCII (including spaces and digits), and allow CJK names.
+    if not re.fullmatch(r'[\x20-\x7E\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uAC00-\uD7AF\u1100-\u11FF\uFF00-\uFFEF]+', sanitized):
         raise HTTPException(
             status_code=400,
-            detail="Group name must contain only printable ASCII characters"
+            detail="用户组名称只能包含可打印的 ASCII 字符或中日韩文字"
         )
 
     return sanitized
@@ -665,7 +667,7 @@ async def delete_group(
 
         return DeleteGroupResponse(
             success=True,
-            message=f"Deleted group '{group_name}' with {member_count} member(s)"
+            message=f"已成功删除包含 {member_count} 个成员的用户群组 '{group_name}'"
         )
 
 
@@ -731,7 +733,7 @@ async def add_member(
 
         return AddMemberResponse(
             success=True,
-            message=f"Added user '{user.username}' to group '{group.name}'"
+            message=f"已成功添加用户 '{user.username}' 至群组 '{group.name}'"
         )
 
 
@@ -808,7 +810,7 @@ async def remove_member(
 
         return RemoveMemberResponse(
             success=True,
-            message=f"Removed user '{member_username}' from group '{group.name}'"
+            message=f"已成功从群组中 '{group.name}' 移除成员 '{member_username}"
         )
 
 
@@ -1058,7 +1060,7 @@ async def update_group_permissions(
 
         return UpdatePermissionsResponse(
             updated=updated_count,
-            message=f"Updated {updated_count} permission(s) for group '{group.name}'"
+            message=f"已成功更新 {updated_count} 项权限设定至群组 '{group.name}'"
         )
 
 
@@ -1257,6 +1259,6 @@ async def copy_group_permissions(
 
         return CopyPermissionsResponse(
             copied=copied_count,
-            message=f"Copied {copied_count} permission(s) from '{source_group.name}' to '{target_group.name}'",
+            message=f"已成功从群组 '{source_group.name}' 中复制 {copied_count} 项权限设置至群组 '{target_group.name}'",
             warning=warning,
         )

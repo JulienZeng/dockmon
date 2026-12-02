@@ -302,14 +302,14 @@ export function StackEditor({
     }
 
     if (!composeYaml.trim()) {
-      newErrors.compose = 'Compose YAML is required'
+      newErrors.compose = 'Compose YAML 文本为必填项'
     }
 
     // Validate YAML syntax
     if (configEditorRef.current && composeYaml.trim()) {
       const validation = configEditorRef.current.validate()
       if (!validation.valid) {
-        newErrors.compose = validation.error || 'Invalid YAML format'
+        newErrors.compose = validation.error || '无效的 YAML 格式'
       }
     }
 
@@ -327,7 +327,7 @@ export function StackEditor({
           compose_yaml: composeYaml,
           env_files: envFiles,
         })
-        toast.success(`Stack "${stackName}" created`)
+        toast.success(`已成功创建堆栈 "${stackName}"`)
         onStackChange(stackName.trim())
       } else if (selectedStackName) {
         if (hasNameChange) {
@@ -344,7 +344,7 @@ export function StackEditor({
           env_files: envFiles,
         })
 
-        toast.success('Stack saved')
+        toast.success('堆栈已保存')
         if (hasNameChange) {
           onStackChange(stackName.trim())
         }
@@ -358,9 +358,9 @@ export function StackEditor({
     } catch (error: unknown) {
       const errorMessage = getErrorMessage(error)
       if (errorMessage.includes('already exists')) {
-        setErrors({ name: 'A stack with this name already exists' })
+        setErrors({ name: '已存在同名的堆栈' })
       } else {
-        handleApiError(error, 'save')
+        handleApiError(error, '保存')
       }
       return false
     }
@@ -372,11 +372,11 @@ export function StackEditor({
 
     try {
       await deleteStack.mutateAsync(selectedStackName)
-      toast.success(`Stack "${selectedStackName}" deleted`)
+      toast.success(`已成功删除堆栈 "${selectedStackName}"`)
       onStackChange(null)
       resetForm()
     } catch (error: unknown) {
-      handleApiError(error, 'delete')
+      handleApiError(error, '删除')
     } finally {
       setActiveDialog(null)
     }
@@ -397,10 +397,10 @@ export function StackEditor({
         name: selectedStackName,
         dest_name: copyDestName.trim(),
       })
-      toast.success(`Stack copied to "${copyDestName}"`)
+      toast.success(`堆栈已克隆为 "${copyDestName}"`)
       onStackChange(copyDestName.trim())
     } catch (error: unknown) {
-      handleApiError(error, 'copy')
+      handleApiError(error, '克隆')
     } finally {
       setActiveDialog(null)
       setCopyDestName('')
@@ -429,7 +429,7 @@ export function StackEditor({
       setDeployingHostName(hostName)
       setIsDeploying(true)
     } catch (error: unknown) {
-      const actionLabel = { down: 'stop', restart: 'restart', up: 'deploy' }[action]
+      const actionLabel = { down: '停止', restart: '重启', up: '部署' }[action]
       handleApiError(error, actionLabel)
     }
   }
@@ -539,7 +539,7 @@ export function StackEditor({
     }
     const fname = normalizeEnvFileName(raw)
     if (envTabNames.includes(fname)) {
-      setEnvFileNameError('A tab for this file already exists')
+      setEnvFileNameError('该文件的标签页已存在')
       return
     }
     setEnvFiles((prev) => ({ ...prev, [fname]: '' }))
@@ -579,17 +579,17 @@ export function StackEditor({
 
   // Determine save button text
   const getSaveButtonText = (): string => {
-    if (isSubmitting) return 'Saving...'
-    if (isCreateMode) return 'Create Stack'
-    return 'Save'
+    if (isSubmitting) return '保存中...'
+    if (isCreateMode) return '创建堆栈'
+    return '保存'
   }
 
   // No stack selected - show placeholder
   if (!selectedStackName) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
-        <p>Select a stack from the list</p>
-        <p className="text-sm mt-1">or create a new one</p>
+        <p>请从列表中选择一个堆栈</p>
+        <p className="text-sm mt-1">或者创建一个新的</p>
       </div>
     )
   }
@@ -612,7 +612,7 @@ export function StackEditor({
   if (stackLoading && !isCreateMode) {
     return (
       <div className="flex items-center justify-center h-full text-muted-foreground">
-        Loading stack...
+        加载堆栈数据中...
       </div>
     )
   }
@@ -638,7 +638,7 @@ export function StackEditor({
                     variant="ghost"
                     size="icon"
                     onClick={confirmNameEdit}
-                    title="Confirm"
+                    title="确认"
                   >
                     <Check className="h-4 w-4" />
                   </Button>
@@ -646,7 +646,7 @@ export function StackEditor({
                     variant="ghost"
                     size="icon"
                     onClick={cancelEditingName}
-                    title="Cancel"
+                    title="取消"
                   >
                     <X className="h-4 w-4" />
                   </Button>
@@ -661,7 +661,7 @@ export function StackEditor({
                 size="icon"
                 onClick={startEditingName}
                 disabled={!canEdit}
-                title="Rename"
+                title="重命名"
                 className="ml-1"
               >
                 <Pencil className="h-4 w-4" />
@@ -670,13 +670,13 @@ export function StackEditor({
             </>
           )}
 
-          {hasChanges && <Badge variant="secondary">Modified</Badge>}
+          {hasChanges && <Badge variant="secondary">修改</Badge>}
         </div>
 
         {/* Deployed hosts info */}
         {!isCreateMode && deployedTo && deployedTo.length > 0 && (
           <div className="flex items-center gap-2 text-sm text-muted-foreground mb-2 shrink-0">
-            <span>Deployed on:</span>
+            <span>部署于:</span>
             <div className="flex flex-wrap gap-1">
               {deployedTo.map((host) => (
                 <Badge key={host.host_id} variant="outline" className="font-normal">
@@ -698,7 +698,7 @@ export function StackEditor({
             <span className="font-mono">
               {STACKS_BASE_PATH}/{hasNameChange ? stackName : originalName}/
               {hasNameChange && (
-                <span className="text-amber-500 ml-1">(will be renamed)</span>
+                <span className="text-amber-500 ml-1">(将被重命名)</span>
               )}
             </span>
           </div>
@@ -714,7 +714,7 @@ export function StackEditor({
               size="sm"
               onClick={() => setActiveTab('compose')}
             >
-              Compose
+              Compose 文件
             </Button>
             {canViewEnv &&
               envTabNames.map((fname) => {
@@ -735,9 +735,9 @@ export function StackEditor({
                     {isUnreferenced && (
                       <span
                         className="ml-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground"
-                        title="Not referenced by your compose — edits won't affect the running stack until an env_file: directive points here."
+                        title="此文件尚未被 Compose 配置引用 - 编辑它不会影响当前运行的堆栈，除非在 env_file: 中加以引用。"
                       >
-                        unref
+                        未被引用
                       </span>
                     )}
                     {removable && (
@@ -747,7 +747,7 @@ export function StackEditor({
                         size="icon"
                         className="h-6 w-6 -ml-1"
                         disabled={!canEdit || deleteEnvFile.isPending}
-                        title={`Remove ${fname}`}
+                        title={`移除 ${fname}`}
                         onClick={() => {
                           setEnvFileToRemove(fname)
                           setActiveDialog('remove-env-file')
@@ -766,7 +766,7 @@ export function StackEditor({
                 size="sm"
                 onClick={openAddEnvFileDialog}
                 disabled={!canEdit}
-                title="Add env file"
+                title="添加环境变量"
                 className="px-2"
               >
                 <Plus className="h-4 w-4" />
@@ -803,7 +803,7 @@ export function StackEditor({
         {/* Deploy section (only for existing stacks) */}
         {!isCreateMode && (
           <fieldset disabled={!canDeploy} className="pt-3 mt-3 border-t shrink-0 disabled:opacity-60">
-            <Label className="text-sm font-medium mb-2 block">Deploy to Host</Label>
+            <Label className="text-sm font-medium mb-2 block">部署至主机</Label>
             {hostId && selectedStackName && selectedStackName !== '__new__' && (
               <div className="mb-2">
                 <PortConflictBanner
@@ -824,7 +824,7 @@ export function StackEditor({
                 <SelectContent>
                   {sortedHosts.length === 0 ? (
                     <div className="py-2 px-3 text-sm text-muted-foreground">
-                      No hosts available
+                      暂无可用的主机
                     </div>
                   ) : (
                     sortedHosts.map((host) => (
@@ -841,7 +841,7 @@ export function StackEditor({
                 className="gap-2"
               >
                 <Rocket className="h-4 w-4" />
-                {isRedeploy ? 'Redeploy' : 'Deploy'}
+                {isRedeploy ? '重新部署' : '立即部署'}
               </Button>
               {isRedeploy && (
                 <>
@@ -850,30 +850,30 @@ export function StackEditor({
                     onClick={() => handleAction('restart')}
                     disabled={!hostId || isSubmitting}
                     className="gap-2"
-                    title="Restart stack (down then up, no image pull)"
+                    title="重启堆栈 (先停止容器再启动，不会重新拉取镜像)"
                   >
                     <RefreshCw className="h-4 w-4" />
-                    Restart
+                    重启
                   </Button>
                   <Button
                     variant="outline"
                     onClick={() => handleAction('down')}
                     disabled={!hostId || isSubmitting}
                     className="gap-2"
-                    title="Stop and remove containers and networks"
+                    title="停止并删除容器和使用的网络"
                   >
                     <Square className="h-4 w-4" />
-                    Stop
+                    停止
                   </Button>
                   <Button
                     variant="outline"
                     onClick={() => handleAction('down', true)}
                     disabled={!hostId || isSubmitting}
                     className="gap-2 text-destructive border-destructive/50 hover:bg-destructive/10"
-                    title="Stop, remove containers, networks, and volumes"
+                    title="停止并删除容器、网络和卷"
                   >
                     <Trash2 className="h-4 w-4" />
-                    Remove
+                    删除
                   </Button>
                 </>
               )}
@@ -891,20 +891,20 @@ export function StackEditor({
                   size="sm"
                   onClick={handleOpenCloneDialog}
                   disabled={isSubmitting}
-                  title="Copy stack"
+                  title="创建堆栈副本"
                 >
                   <Copy className="h-4 w-4 mr-1" />
-                  Clone
+                  克隆
                 </Button>
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={() => setActiveDialog('delete')}
                   disabled={isSubmitting}
-                  title="Delete stack"
+                  title="删除堆栈"
                 >
                   <Trash2 className="h-4 w-4 mr-1 text-destructive" />
-                  Delete
+                  删除
                 </Button>
               </>
             )}
@@ -928,22 +928,22 @@ export function StackEditor({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Stack</AlertDialogTitle>
+            <AlertDialogTitle>删除堆栈</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete stack &quot;<strong>{selectedStackName}</strong>&quot;?
-              This will remove the compose.yaml and .env files from the filesystem,
-              along with any deployment records. Running containers will not be affected.
-              This action cannot be undone.
+              确定要删除堆栈 &quot;<strong>{selectedStackName}</strong>&quot; 吗?
+              这将从文件系统中删除 compose.yaml 和 .env 文件，以及所有的部署记录。
+              正在运行的容器不会受到影响。
+              该操作将无法撤销。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>取消</AlertDialogCancel>
             <fieldset disabled={!canEdit} className="disabled:opacity-60">
               <AlertDialogAction
                 onClick={handleDelete}
                 className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               >
-                Delete
+                删除
               </AlertDialogAction>
             </fieldset>
           </AlertDialogFooter>
@@ -954,12 +954,12 @@ export function StackEditor({
       <AlertDialog open={showPortConfirm} onOpenChange={setShowPortConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Port conflicts detected</AlertDialogTitle>
+            <AlertDialogTitle>检测到端口冲突</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-2">
                 <p>
-                  The following host ports are already in use on this target.
-                  Deploying anyway may fail when Docker tries to bind them.
+                  以下目标主机的端口已被占用。
+                  Docker 可能无法绑定这些端口，继续部署将会失败。
                 </p>
                 <ul className="space-y-0.5 text-sm">
                   {portConflicts.map((c) => (
@@ -973,14 +973,14 @@ export function StackEditor({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>取消</AlertDialogCancel>
             <AlertDialogAction
               onClick={async () => {
                 setShowPortConfirm(false)
                 await executeDeploy()
               }}
             >
-              Deploy anyway
+              强制部署
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -993,16 +993,16 @@ export function StackEditor({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Clone Stack</DialogTitle>
+            <DialogTitle>克隆堆栈</DialogTitle>
             <DialogDescription>
-              Create a copy of &quot;<strong>{selectedStackName}</strong>&quot; with a new name.
+              创建一个 &quot;<strong>{selectedStackName}</strong>&quot; 堆栈的副本，使用指定的新名称。
             </DialogDescription>
           </DialogHeader>
 
           <fieldset disabled={!canEdit} className="space-y-4 disabled:opacity-60">
             <div className="space-y-4 py-4">
               <div className="space-y-2">
-                <Label htmlFor="copy-dest-name">New Stack Name</Label>
+                <Label htmlFor="copy-dest-name">新堆栈名</Label>
                 <Input
                   id="copy-dest-name"
                   value={copyDestName}
@@ -1012,7 +1012,7 @@ export function StackEditor({
                   maxLength={MAX_STACK_NAME_LENGTH}
                 />
                 <p className="text-xs text-muted-foreground">
-                  Lowercase letters, numbers, hyphens, and underscores only
+                  仅允许使用小写字母、数字、连字符和下划线
                 </p>
               </div>
             </div>
@@ -1020,11 +1020,11 @@ export function StackEditor({
 
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setActiveDialog(null)}>
-              Cancel
+              取消
             </Button>
             <fieldset disabled={!canEdit} className="disabled:opacity-60">
               <Button onClick={handleCopy} disabled={!copyDestName.trim() || isSubmitting}>
-                {isSubmitting ? 'Copying...' : 'Clone Stack'}
+                {isSubmitting ? '克隆中...' : '克隆堆栈'}
               </Button>
             </fieldset>
           </div>
@@ -1038,17 +1038,17 @@ export function StackEditor({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Add Env File</DialogTitle>
+            <DialogTitle>添加环境变量</DialogTitle>
             <DialogDescription>
-              Add an environment file to this stack. Reference it from your compose
-              with <code className="bg-muted px-1 rounded">env_file:</code> to load it
-              into a service.
+              添加一个 Env 文件到此堆栈中。在 Compose 配置中通过
+              <code className="bg-muted px-1 rounded">env_file:</code>
+              来进行引用，即可将其加载到相应的服务中。
             </DialogDescription>
           </DialogHeader>
 
           <fieldset disabled={!canEdit} className="space-y-4 disabled:opacity-60">
             <div className="space-y-2 py-2">
-              <Label htmlFor="new-env-file-name">Filename</Label>
+              <Label htmlFor="new-env-file-name">文件名</Label>
               <Input
                 id="new-env-file-name"
                 value={newEnvFileName}
@@ -1070,7 +1070,7 @@ export function StackEditor({
                 <p className="text-xs text-destructive">{envFileNameError}</p>
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  A bare filename in the stack directory (no slashes), e.g. .env or .db.env
+                  请输入对应堆栈目录中的文件名 (不包含路径分隔符)，例如 .env 或 .db.env。
                 </p>
               )}
             </div>
@@ -1078,11 +1078,11 @@ export function StackEditor({
 
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setActiveDialog(null)}>
-              Cancel
+              取消
             </Button>
             <fieldset disabled={!canEdit} className="disabled:opacity-60">
               <Button onClick={handleAddEnvFile} disabled={!newEnvFileName.trim()}>
-                Add File
+                添加文件
               </Button>
             </fieldset>
           </div>
@@ -1096,16 +1096,16 @@ export function StackEditor({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove Stack</AlertDialogTitle>
+            <AlertDialogTitle>删除堆栈</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to remove stack &quot;<strong>{selectedStackName}</strong>&quot;
-              from <strong>{sortedHosts.find((h) => h.id === hostId)?.name || hostId}</strong>?
-              This will stop and remove all containers, networks, <strong>and volumes</strong>.
-              Data stored in volumes will be permanently lost. This action cannot be undone.
+              确定要从 <strong>{sortedHosts.find((h) => h.id === hostId)?.name || hostId}</strong>
+              中移除堆栈 &quot;<strong>{selectedStackName}</strong>&quot; 吗?
+              这将停止并删除所有的容器、网络以及<strong>卷</strong>。
+              存储在卷中的数据将永久删除。该操作将无法撤销。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>取消</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 setActiveDialog(null)
@@ -1113,7 +1113,7 @@ export function StackEditor({
               }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              Remove
+              删除
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1126,17 +1126,16 @@ export function StackEditor({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Save changes before deploying?</AlertDialogTitle>
+            <AlertDialogTitle>在部署前保存修改?</AlertDialogTitle>
             <AlertDialogDescription>
-              You have unsaved changes to this stack. Would you like to save them
-              before deploying?
+              在此堆栈中存在尚未保存的文本修改。你希望在部署前先保存它们吗?
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>取消</AlertDialogCancel>
             <fieldset disabled={!canEdit || !canDeploy} className="disabled:opacity-60">
               <AlertDialogAction onClick={handleSaveAndDeploy}>
-                Save & Deploy
+                保存 & 部署
               </AlertDialogAction>
             </fieldset>
           </AlertDialogFooter>
@@ -1156,40 +1155,40 @@ export function StackEditor({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {isEnvFileToRemovePersisted ? 'Delete env file' : 'Remove env file'}
+              {isEnvFileToRemovePersisted ? '删除 Env 文件' : '移除 Env 文件'}
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-2">
                 {isEnvFileToRemovePersisted ? (
                   <>
                     <p>
-                      Delete &ldquo;<strong className="font-mono">{envFileToRemove}</strong>&rdquo; from
-                      this stack? This permanently removes the file from the stack directory.
+                      删除此堆栈中的 &ldquo;<strong className="font-mono">{envFileToRemove}</strong>&rdquo;?
+                      这将永久从堆栈目录中删除该文件。
                     </p>
                     <p className="text-amber-500">
-                      If your compose references this file with{' '}
-                      <code className="bg-muted px-1 rounded">env_file:</code>, remove that line
-                      too, or it will reappear empty and deploys may fail.
+                      如果你的 Compose 配置中通过{' '}
+                      <code className="bg-muted px-1 rounded">env_file:</code> 引用了此文件，
+                      也请一并删除对应的配置，否则该文件会以空文件重新出现，并且部署可能会失败。
                     </p>
                   </>
                 ) : (
                   <p>
-                    Remove &ldquo;<strong className="font-mono">{envFileToRemove}</strong>&rdquo;? It hasn&apos;t
-                    been saved yet.
+                    移除 &ldquo;<strong className="font-mono">{envFileToRemove}</strong>&rdquo;?
+                    该文件尚未保存。
                   </p>
                 )}
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>取消</AlertDialogCancel>
             <fieldset disabled={!canEdit} className="disabled:opacity-60">
               <AlertDialogAction
                 onClick={handleRemoveEnvFile}
                 disabled={deleteEnvFile.isPending}
                 className={isEnvFileToRemovePersisted ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90' : undefined}
               >
-                {deleteEnvFile.isPending ? 'Deleting...' : isEnvFileToRemovePersisted ? 'Delete file' : 'Remove file'}
+                {deleteEnvFile.isPending ? '删除中...' : isEnvFileToRemovePersisted ? '删除文件' : '移除文件'}
               </AlertDialogAction>
             </fieldset>
           </AlertDialogFooter>
